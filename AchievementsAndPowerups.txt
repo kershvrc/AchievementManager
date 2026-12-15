@@ -1,0 +1,53 @@
+# ==============================================================================
+# ACHIEVEMENTS
+# Format:
+# ACH | id | title | hidden(0/1) | unit | thresholds(csv) | points(csv) | directTier | autoPowerupId | description
+# ==============================================================================
+
+# Built-in Movement & Elevation
+ACH | jumps | Skywalker | 0 | jumps | 10,50,250,1000,5000 | 10,20,35,50,100 | 5 | double_jump | Jump across the world. Tier 5 grants Double Jump!
+ACH | distance | Marathoner | 0 | m | 100,500,2000,10000,50000 | 10,20,35,50,100 | 0 | | Travel horizontally across the map.
+ACH | vertical_climb | Ascender | 0 | m | 25,100,400,1500,5000 | 15,25,40,65,120 | 0 | | Gain vertical elevation across the world.
+ACH | fall_distance | Skydiver | 0 | m | 50,250,1000,4000,15000 | 10,20,35,50,100 | 0 | | Accumulate downward fall distance.
+ACH | sprint_time | Speedster | 0 | s | 15,60,240,900,3600 | 15,25,40,65,120 | 0 | | Spend time moving briskly.
+ACH | airborne | Frequent Flyer | 0 | s | 10,60,300,1200,3600 | 10,20,35,50,100 | 0 | | Stay airborne off the ground.
+
+# Coordinate & Boundary Achievements (Ceiling, Death Plane, Altitude)
+ACH | y_high_altitude | Cloud Nine | 0 | m | 25,50,100,200,500 | 15,25,45,75,150 | 0 | | Reach high Y altitudes in the world.
+ACH | y_ceiling | Touching the Sky | 1 | | 1 | 150 | 1 | sky_aura | Reach the world ceiling threshold!
+ACH | y_death_plane | Bottomless Pit | 1 | | 1 | 100 | 1 | | Hit the death plane / void threshold.
+ACH | respawns | Bounce Back | 0 | respawns | 10,50,150,400,1000 | 10,20,30,50,90 | 0 | | Respawn in the world.
+
+# Time, Social, Eyes & Input
+ACH | playtime | Timekeeper | 0 | s | 300,1800,7200,36000,180000 | 15,25,50,75,150 | 0 | | Cumulative time spent in the world.
+ACH | session_time | Marathon Session | 0 | s | 600,1800,3600,7200,14400 | 20,35,60,90,160 | 0 | | Stay in a single world visit for extended stretches.
+ACH | lonewolf | Lone Wolf | 0 | s | 300,1200,3600,18000,72000 | 15,25,45,75,120 | 0 | | Time in an instance with 2 or fewer players.
+ACH | socialite | Socialite | 0 | s | 300,1200,3600,18000,72000 | 15,25,45,75,120 | 0 | | Time in a crowded instance (6+ players).
+ACH | interactions | Tinkerer | 0 | uses | 10,50,200,1000,5000 | 10,20,35,50,100 | 0 | | Interact with world props and switches.
+ACH | still_time | Statue Mode | 1 | s | 30,120,300,900,1800 | 15,25,40,60,110 | 0 | | Stand completely still without moving or looking around.
+ACH | head_nods | Agreement / Disagreement | 1 | nods | 5,25,75,200,500 | 15,25,40,65,120 | 0 | | Nod or shake your head in the world.
+ACH | sideeye | Side-Eye | 1 | s | 10 | 60 | 1 | | Angle your eye bone noticeably relative to your head.
+ACH | staring | Staring Contest | 1 | s | 10,30,90,240,600 | 20,35,55,85,150 | 0 | | Gaze directly toward another player's head.
+ACH | nightowl | Night Owl | 1 | | 1 | 75 | 1 | | Visit between midnight and 4:00 AM local time.
+ACH | earlybird | Early Bird | 1 | | 1 | 75 | 1 | | Visit between 5:00 AM and 8:00 AM local time.
+ACH | vr_user | Headset Immersion | 1 | | 1 | 60 | 1 | | Enter the world in VR mode.
+ACH | desktop_user | Keyboard Warrior | 1 | | 1 | 60 | 1 | | Enter the world in Desktop mode.
+ACH | secret_finder | Hidden Cache | 1 | | 1 | 125 | 1 | vip_door | Discover a hidden trigger or secret room!
+ACH | completionist | Completionist | 0 | | 1 | 300 | 1 | | Unlock every non-hidden achievement.
+
+
+# ==============================================================================
+# POWERUPS / AURAS / PERKS
+# Format:
+# PWR | id | cost | doubleJump | extraJumps | jumpVel | airDash | dashSpeed | dashLift | capFall | maxFall | walkMult | runMult | jumpMult | gravMult | followPlayer(0/1) | auraBob(0/1) | title | description
+# ==============================================================================
+
+PWR | double_jump | 500 | 1 | 1 | 6.2 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.0 | 1.0 | 1.0 | 1.0 | 0 | 0 | Double Jump | Jump a second time while mid-air.
+PWR | triple_jump | 1000 | 1 | 2 | 6.5 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.0 | 1.0 | 1.05 | 1.0 | 0 | 0 | Triple Jump | Perform up to two mid-air jumps.
+PWR | air_dash | 1000 | 0 | 1 | 6.2 | 1 | 11.5 | 1.8 | 0 | -2.5 | 1.0 | 1.0 | 1.0 | 1.0 | 0 | 0 | Air Dash | Burst forward mid-air when pressing Jump.
+PWR | feather_fall | 500 | 0 | 1 | 6.2 | 0 | 10.5 | 1.5 | 1 | -2.2 | 1.0 | 1.0 | 1.0 | 0.85 | 0 | 0 | Feather Fall | Caps downward fall speed for smooth drops.
+PWR | speed_boost | 500 | 0 | 1 | 6.2 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.35 | 1.35 | 1.0 | 1.0 | 0 | 0 | Sprint Boost | Increases walk and run speed by 35%.
+PWR | moon_boots | 750 | 0 | 1 | 6.2 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.05 | 1.1 | 1.25 | 0.65 | 0 | 0 | Moon Boots | Lowers gravity and boosts jump impulse.
+#PWR | player_aura | 1000 | 0 | 1 | 6.2 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.0 | 1.0 | 1.0 | 1.0 | 1 | 1 | Champion Aura | Glowing aura that follows you.
+#PWR | sky_aura | 2000 | 0 | 1 | 6.2 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.0 | 1.0 | 1.0 | 1.0 | 1 | 1 | Skyward Halo | Special aura unlocked at the world ceiling or via shop.
+#PWR | vip_door | 1000 | 0 | 1 | 6.2 | 0 | 10.5 | 1.5 | 0 | -2.5 | 1.0 | 1.0 | 1.0 | 1.0 | 0 | 0 | VIP Lounge Key | Opens/unlocks VIP objects.
