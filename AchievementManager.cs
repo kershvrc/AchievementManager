@@ -4,66 +4,43 @@ using UnityEngine.UI;
 using TMPro;
 using VRC.SDKBase;
 using VRC.SDK3.Persistence;
+using VRC.Udon.Common;
 
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class AchievementManager : UdonSharpBehaviour
 {
-    [Header("Modular Achievement Sources & Shop")]
-    public Transform definitionsRoot;
-    public AchievementDefinition[] extraDefinitions;
-    public AchievementPowerupShop powerupShop;
+    [Header("Catalog")]
+    public AchievementDefinition[] achievements;
 
-    [Header("VR & Desktop Toast HUD (World Space Head-Locked)")]
-    public Transform toastHudAnchor;
-    public float hudDistance = 1.15f;
-    public Vector3 hudLocalOffset = new Vector3(0f, -0.26f, 0f);
-    public float hudFollowSharpness = 12f;
-
-    [Header("Toast Animation Settings")]
-    [Tooltip("0 = Pop In (Scale), 1 = Slide Up, 2 = Slide Down, 3 = Slide Left, 4 = Slide Right")]
-    [Range(0, 4)]
-    public int toastAnimationMode = 1;
-    public float toastAnimDuration = 0.35f;
-    public float toastDisplayDuration = 3.5f;
-    public float slideOffsetPixels = 220f;
-
-    [Header("Audio Settings")]
-    public AudioSource toastAudioSource;
-    public AudioClip defaultUnlockSound;
-    [Range(0f, 1f)]
-    public float soundVolume = 0.8f;
-
-    [Header("Toast UI References")]
-    public RectTransform toastPanel;
-    public CanvasGroup toastCanvasGroup;
-    public Image toastIconImage;
-    public Sprite fallbackIcon;
-    public TextMeshProUGUI toastTitleText;
-    public TextMeshProUGUI toastDescText;
-    public TextMeshProUGUI toastTierText;
-
-    [Header("World Board UI References")]
+    [Header("Board UI")]
     public Transform boardContentRoot;
     public GameObject achievementRowTemplate;
-    public TextMeshProUGUI boardSummaryText;
+    public TextMeshProUGUI pointsText;
+    public TextMeshProUGUI summaryText;
 
-    [Header("Built-In Tracking & Coordinate Thresholds")]
+    [Header("Head-Locked Toast HUD")]
+    public Transform toastHudAnchor;
+    public GameObject toastPanel;
+    public Image toastIcon;
+    public TextMeshProUGUI toastTitleText;
+    public TextMeshProUGUI toastDescText;
+    public TextMeshProUGUI toastPointsText;
+    public AudioSource toastAudioSource;
+    public AudioClip unlockSound;
+    public float toastDuration = 4.0f;
+    public Vector3 headToastOffset = new Vector3(0f, -0.18f, 0.95f);
+
+    [Header("World Bounds & Tracking")]
     public float pollInterval = 0.5f;
-    public float maxStepDistance = 12f;
-    public float sprintSpeedThreshold = 4.5f;
-    public float ceilingY = 250f;
-    public float deathPlaneY = -100f;
-    public int loneWolfMaxPlayers = 2;
-    public int socialiteMinPlayers = 6;
-    public float sideEyeYawThreshold = 20f;
-    public float stareAngleThreshold = 12f;
-    public float headNodPitchDelta = 14f;
+    public float ceilingY = 120f;
+    public float deathPlaneY = -50f;
+    public float highAltitudeY = 60f;
+    public float sprintSpeedThreshold = 3.5f;
 
-    private const int MAX_DEFS = 128;
-    private AchievementDefinition[] _defs = new AchievementDefinition[MAX_DEFS];
-    private int[] _unlockedTiers = new int[MAX_DEFS];
-    private GameObject[] _spawnedRows = new GameObject[MAX_DEFS];
-    private int _defCount;
+    [Header("External Stat Event Payload")]
+    [HideInInspector] public string reportStatId;
+    [HideInInspector] public float reportValue;
+    [HideInInspector] public bool reportIsDelta = true;
 
     private VRCPlayerApi _localPlayer;
     private bool _playerDataReady;
@@ -73,829 +50,718 @@ public class AchievementManager : UdonSharpBehaviour
     private float _lastHeadPitch;
     private bool _hasHeadPitch;
     private float _nodCooldown;
+    private float _sessionStartTime;
 
+    // Core tracked stats
     private float _statJumps;
     private float _statDistance;
-    private float _statVerticalClimb;
+    private float _statClimb;
     private float _statFallDistance;
     private float _statSprintTime;
+    private float _statAirborneTime;
     private float _statPlaytime;
     private float _statSessionTime;
     private float _statRespawns;
-    private float _statPeakY;
+    private float _statHighAltitude;
+    private float _statCeilingHit;
+    private float _statDeathPlaneHit;
     private float _statStillTime;
     private float _statHeadNods;
-    private float _statLoneWolfTime;
-    private float _statSocialiteTime;
     private float _statInteractions;
-    private float _statAirborneTime;
-    private float _statSideEyeTime;
-    private float _statStaringTime;
+    private float _statVrJoin;
+    private float _statDesktopJoin;
 
-    [HideInInspector] public string reportStatId;
-    [HideInInspector] public float reportValue;
-    [HideInInspector] public bool reportIsDelta;
+    // Locked-in 11 new achievement stats
+    private float _statStreakAny;
+    private float _statStreakVr;
+    private float _statStreakDesktop;
+    private float _statBothPlatformsDays;
+    private float _statWeekendVisits;
+    private float _statInstancePeakPlayers;
+    private float _statPointsSpent;
+    private float _statPowerupsOwned;
+    private float _statPlatformSwitch;
+    private float _statLowGravAirtime;
+    private float _statComebackKid;
+    private float _currentLowGravAirStreak;
 
-    private const int QUEUE_CAP = 32;
-    private int[] _queueDefIndex = new int[QUEUE_CAP];
-    private int[] _queueTier = new int[QUEUE_CAP];
-    private int[] _queuePoints = new int[QUEUE_CAP];
-    private int _qHead;
-    private int _qTail;
-    private int _qCount;
+    // Points & UI row cache
+    private int _availablePoints;
+    private GameObject[] _spawnedRows;
+    private TextMeshProUGUI[] _rowTitleTexts;
+    private TextMeshProUGUI[] _rowDescTexts;
+    private TextMeshProUGUI[] _rowTierTexts;
+    private TextMeshProUGUI[] _rowProgressTexts;
+    private Image[] _rowFillImages;
+    private Image[] _rowIconImages;
 
-    private bool _isShowingToast;
+    // Toast queue (fixed circular buffer for UdonSharp)
+    private const int MAX_TOAST_QUEUE = 32;
+    private int[] _toastAchIndices = new int[MAX_TOAST_QUEUE];
+    private int[] _toastTiers = new int[MAX_TOAST_QUEUE];
+    private int[] _toastPoints = new int[MAX_TOAST_QUEUE];
+    private int _toastHead;
+    private int _toastTail;
+    private int _toastCount;
     private float _toastTimer;
-    private Vector2 _toastHomePos;
+    private bool _toastShowing;
 
     private void Start()
     {
         _localPlayer = Networking.LocalPlayer;
+        _sessionStartTime = Time.time;
+
+        if (achievementRowTemplate != null)
+        {
+            achievementRowTemplate.SetActive(false);
+        }
 
         if (toastPanel != null)
         {
-            _toastHomePos = toastPanel.anchoredPosition;
-            toastPanel.gameObject.SetActive(false);
+            toastPanel.SetActive(false);
         }
 
-        CollectDefinitions();
         BuildBoardRows();
         SendCustomEventDelayedSeconds(nameof(PollTrackingLoop), pollInterval);
     }
 
-    private void CollectDefinitions()
+    private void LateUpdate()
     {
-        _defCount = 0;
+        if (!_toastShowing || toastHudAnchor == null || !Utilities.IsValid(_localPlayer)) return;
 
-        if (definitionsRoot != null)
-        {
-            int childCount = definitionsRoot.childCount;
-            for (int i = 0; i < childCount; i++)
-            {
-                Transform child = definitionsRoot.GetChild(i);
-                if (!child.gameObject.activeSelf) continue;
-                AchievementDefinition def = child.GetComponent<AchievementDefinition>();
-                if (def != null) AddDefinitionInternal(def);
-            }
-        }
-
-        if (extraDefinitions != null)
-        {
-            for (int i = 0; i < extraDefinitions.Length; i++)
-            {
-                if (extraDefinitions[i] != null) AddDefinitionInternal(extraDefinitions[i]);
-            }
-        }
-    }
-
-    private int AddDefinitionInternal(AchievementDefinition def)
-    {
-        if (_defCount >= MAX_DEFS || string.IsNullOrEmpty(def.achievementId)) return -1;
-
-        for (int i = 0; i < _defCount; i++)
-        {
-            if (_defs[i].achievementId == def.achievementId) return i;
-        }
-
-        int index = _defCount;
-        _defs[index] = def;
-        _unlockedTiers[index] = 0;
-        _defCount++;
-        return index;
+        VRCPlayerApi.TrackingData head = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head);
+        toastHudAnchor.position = head.position + (head.rotation * headToastOffset);
+        toastHudAnchor.rotation = head.rotation;
     }
 
     public override void OnPlayerRestored(VRCPlayerApi player)
     {
         if (player == null || !player.isLocal) return;
 
-        _statJumps = LoadFloat("ach_stat_jumps", 0f);
-        _statDistance = LoadFloat("ach_stat_dist", 0f);
-        _statVerticalClimb = LoadFloat("ach_stat_climb", 0f);
-        _statFallDistance = LoadFloat("ach_stat_fall", 0f);
-        _statSprintTime = LoadFloat("ach_stat_sprint", 0f);
-        _statPlaytime = LoadFloat("ach_stat_time", 0f);
-        _statRespawns = LoadFloat("ach_stat_respawns", 0f);
-        _statPeakY = LoadFloat("ach_stat_peaky", 0f);
-        _statStillTime = LoadFloat("ach_stat_still", 0f);
-        _statHeadNods = LoadFloat("ach_stat_nods", 0f);
-        _statLoneWolfTime = LoadFloat("ach_stat_lonewolf", 0f);
-        _statSocialiteTime = LoadFloat("ach_stat_social", 0f);
-        _statInteractions = LoadFloat("ach_stat_interact", 0f);
-        _statAirborneTime = LoadFloat("ach_stat_air", 0f);
-        _statSideEyeTime = LoadFloat("ach_stat_sideeye", 0f);
-        _statStaringTime = LoadFloat("ach_stat_staring", 0f);
-
-        for (int i = 0; i < _defCount; i++)
-        {
-            int savedTier = LoadInt("ach_tier_" + _defs[i].achievementId, 0);
-            _unlockedTiers[i] = savedTier;
-            _defs[i].ApplyDirectUnlocks(savedTier);
-        }
-
-        _playerDataReady = true;
-
-        if (powerupShop != null)
-        {
-            powerupShop.LoadFromPlayerData(_localPlayer);
-        }
-
-        EvaluatePlatformAchievements();
+        _localPlayer = player;
+        LoadAllStats();
+        ProcessDailyAndSessionMilestones();
+        EvaluateAllAchievements(false);
         RefreshBoardUI();
+        _playerDataReady = true;
     }
 
     public override void OnPlayerRespawn(VRCPlayerApi player)
     {
-        if (player == null || !player.isLocal || !_playerDataReady) return;
+        if (!_playerDataReady || player == null || !player.isLocal) return;
+
         _statRespawns += 1f;
         PlayerData.SetFloat("ach_stat_respawns", _statRespawns);
         EvaluateAllMatching("respawns", _statRespawns);
+        _hasLastPos = false;
+        RefreshBoardUI();
     }
 
-    private void EvaluatePlatformAchievements()
+    public override void InputJump(bool value, UdonInputEventArgs args)
     {
-        if (!Utilities.IsValid(_localPlayer)) return;
-        if (_localPlayer.IsUserInVR())
-            EvaluateAllMatching("vr_user", 1f);
+        if (!value || !_playerDataReady || !Utilities.IsValid(_localPlayer)) return;
+
+        _statJumps += 1f;
+        PlayerData.SetFloat("ach_stat_jumps", _statJumps);
+        EvaluateAllMatching("jumps", _statJumps);
+        RefreshBoardUI();
+    }
+
+    public override void InputGrab(bool value, UdonInputEventArgs args)
+    {
+        if (!value || !_playerDataReady || !Utilities.IsValid(_localPlayer)) return;
+
+        _statInteractions += 1f;
+        PlayerData.SetFloat("ach_stat_interact", _statInteractions);
+        EvaluateAllMatching("interactions", _statInteractions);
+        RefreshBoardUI();
+    }
+
+    public void PollTrackingLoop()
+    {
+        SendCustomEventDelayedSeconds(nameof(PollTrackingLoop), pollInterval);
+
+        if (_toastShowing)
+        {
+            _toastTimer -= pollInterval;
+            if (_toastTimer <= 0f)
+            {
+                _toastShowing = false;
+                if (toastPanel != null) toastPanel.SetActive(false);
+                TryShowNextToast();
+            }
+        }
+        else if (_toastCount > 0)
+        {
+            TryShowNextToast();
+        }
+
+        if (!_playerDataReady || !Utilities.IsValid(_localPlayer)) return;
+
+        float dt = pollInterval;
+        Vector3 pos = _localPlayer.GetPosition();
+        bool grounded = _localPlayer.IsPlayerGrounded();
+
+        // Time stats
+        _statPlaytime += dt;
+        _statSessionTime = Time.time - _sessionStartTime;
+        PlayerData.SetFloat("ach_stat_playtime", _statPlaytime);
+        EvaluateAllMatching("playtime", _statPlaytime);
+        EvaluateAllMatching("session_time", _statSessionTime);
+
+        // Keep Switcheroo last-seen timestamp fresh while active
+        int nowUnix = (int)(System.DateTime.UtcNow.Ticks / System.TimeSpan.TicksPerSecond);
+        PlayerData.SetInt("ach_prev_seen_sec", nowUnix);
+
+        // Movement & vertical tracking
+        if (_hasLastPos)
+        {
+            Vector3 delta = pos - _lastPos;
+            float horizDist = new Vector2(delta.x, delta.z).magnitude;
+            float speed = horizDist / Mathf.Max(0.01f, dt);
+
+            if (horizDist > 0.01f && horizDist < 50f)
+            {
+                _statDistance += horizDist;
+                PlayerData.SetFloat("ach_stat_distance", _statDistance);
+                EvaluateAllMatching("distance", _statDistance);
+
+                if (speed >= sprintSpeedThreshold)
+                {
+                    _statSprintTime += dt;
+                    PlayerData.SetFloat("ach_stat_sprint", _statSprintTime);
+                    EvaluateAllMatching("sprint_time", _statSprintTime);
+                }
+
+                _statStillTime = 0f;
+            }
+            else
+            {
+                _statStillTime += dt;
+                EvaluateAllMatching("still_time", _statStillTime);
+            }
+
+            if (delta.y > 0.01f && delta.y < 50f)
+            {
+                _statClimb += delta.y;
+                PlayerData.SetFloat("ach_stat_climb", _statClimb);
+                EvaluateAllMatching("climb", _statClimb);
+            }
+            else if (delta.y < -0.01f && delta.y > -80f)
+            {
+                _statFallDistance += -delta.y;
+                PlayerData.SetFloat("ach_stat_fall", _statFallDistance);
+                EvaluateAllMatching("fall_distance", _statFallDistance);
+            }
+        }
+        _lastPos = pos;
+        _hasLastPos = true;
+
+        // Airborne & Zero-G Aficionado (15s continuous low-grav airtime)
+        if (!grounded)
+        {
+            _statAirborneTime += dt;
+            PlayerData.SetFloat("ach_stat_airborne", _statAirborneTime);
+            EvaluateAllMatching("airborne", _statAirborneTime);
+
+            if (_localPlayer.GetGravityStrength() < 0.95f)
+            {
+                _currentLowGravAirStreak += dt;
+                if (_currentLowGravAirStreak >= 15f && _statLowGravAirtime < 1f)
+                {
+                    _statLowGravAirtime = 1f;
+                    PlayerData.SetFloat("ach_stat_zerog", _statLowGravAirtime);
+                    EvaluateAllMatching("low_grav_airtime", _statLowGravAirtime);
+                }
+            }
+            else
+            {
+                _currentLowGravAirStreak = 0f;
+            }
+        }
         else
-            EvaluateAllMatching("desktop_user", 1f);
-    }
+        {
+            _currentLowGravAirStreak = 0f;
+        }
+        _wasGrounded = grounded;
 
-    private float LoadFloat(string key, float fallback)
-    {
-        return PlayerData.HasKey(_localPlayer, key) ? PlayerData.GetFloat(_localPlayer, key) : fallback;
-    }
+        // Altitude & world coordinate triggers
+        if (pos.y > _statHighAltitude)
+        {
+            _statHighAltitude = pos.y;
+            PlayerData.SetFloat("ach_stat_high_alt", _statHighAltitude);
+            EvaluateAllMatching("y_high_altitude", _statHighAltitude);
+        }
 
-    private int LoadInt(string key, int fallback)
-    {
-        return PlayerData.HasKey(_localPlayer, key) ? PlayerData.GetInt(_localPlayer, key) : fallback;
+        if (pos.y >= ceilingY && _statCeilingHit < 1f)
+        {
+            _statCeilingHit = 1f;
+            PlayerData.SetFloat("ach_stat_ceiling", _statCeilingHit);
+            EvaluateAllMatching("y_ceiling", _statCeilingHit);
+        }
+
+        if (pos.y <= deathPlaneY && _statDeathPlaneHit < 1f)
+        {
+            _statDeathPlaneHit = 1f;
+            PlayerData.SetFloat("ach_stat_death_plane", _statDeathPlaneHit);
+            EvaluateAllMatching("y_death_plane", _statDeathPlaneHit);
+        }
+
+        // Full House (instance player count peak)
+        int playerCount = VRCPlayerApi.GetPlayerCount();
+        if (playerCount > _statInstancePeakPlayers)
+        {
+            _statInstancePeakPlayers = playerCount;
+            PlayerData.SetFloat("ach_stat_peak_players", _statInstancePeakPlayers);
+            EvaluateAllMatching("instance_peak_players", _statInstancePeakPlayers);
+        }
+
+        // Head nod detection
+        VRCPlayerApi.TrackingData headData = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head);
+        float pitch = headData.rotation.eulerAngles.x;
+        if (pitch > 180f) pitch -= 360f;
+        if (_nodCooldown > 0f) _nodCooldown -= dt;
+        if (_hasHeadPitch && _nodCooldown <= 0f && Mathf.Abs(pitch - _lastHeadPitch) >= 22f)
+        {
+            _nodCooldown = 0.75f;
+            _statHeadNods += 1f;
+            PlayerData.SetFloat("ach_stat_nods", _statHeadNods);
+            EvaluateAllMatching("head_nods", _statHeadNods);
+        }
+        _lastHeadPitch = pitch;
+        _hasHeadPitch = true;
+
+        RefreshBoardUI();
     }
 
     public void ReportStatEvent()
     {
         if (!_playerDataReady || string.IsNullOrEmpty(reportStatId)) return;
 
-        string id = reportStatId;
-        float val = reportValue;
-        bool isDelta = reportIsDelta;
-        reportStatId = "";
-        reportValue = 0f;
-        reportIsDelta = false;
+        float current = GetStatValue(reportStatId);
+        float next = reportIsDelta ? (current + reportValue) : reportValue;
+        SetStatValue(reportStatId, next);
+        EvaluateAllMatching(reportStatId, next);
+        RefreshBoardUI();
+    }
 
-        if (id == "interactions")
+    private void LoadAllStats()
+    {
+        if (!Utilities.IsValid(_localPlayer)) return;
+
+        _availablePoints = PlayerData.TryGetInt(_localPlayer, "ach_points", out int pts) ? pts : 0;
+
+        _statJumps = GetSavedFloat("ach_stat_jumps");
+        _statDistance = GetSavedFloat("ach_stat_distance");
+        _statClimb = GetSavedFloat("ach_stat_climb");
+        _statFallDistance = GetSavedFloat("ach_stat_fall");
+        _statSprintTime = GetSavedFloat("ach_stat_sprint");
+        _statAirborneTime = GetSavedFloat("ach_stat_airborne");
+        _statPlaytime = GetSavedFloat("ach_stat_playtime");
+        _statRespawns = GetSavedFloat("ach_stat_respawns");
+        _statHighAltitude = GetSavedFloat("ach_stat_high_alt");
+        _statCeilingHit = GetSavedFloat("ach_stat_ceiling");
+        _statDeathPlaneHit = GetSavedFloat("ach_stat_death_plane");
+        _statHeadNods = GetSavedFloat("ach_stat_nods");
+        _statInteractions = GetSavedFloat("ach_stat_interact");
+
+        bool isVr = _localPlayer.IsUserInVR();
+        _statVrJoin = isVr ? 1f : GetSavedFloat("ach_stat_vr");
+        _statDesktopJoin = !isVr ? 1f : GetSavedFloat("ach_stat_desktop");
+        PlayerData.SetFloat("ach_stat_vr", _statVrJoin);
+        PlayerData.SetFloat("ach_stat_desktop", _statDesktopJoin);
+
+        // New 11 achievements
+        _statStreakAny = GetSavedFloat("ach_stat_streak_any");
+        _statStreakVr = GetSavedFloat("ach_stat_streak_vr");
+        _statStreakDesktop = GetSavedFloat("ach_stat_streak_desk");
+        _statBothPlatformsDays = GetSavedFloat("ach_stat_hybrid");
+        _statWeekendVisits = GetSavedFloat("ach_stat_weekend");
+        _statInstancePeakPlayers = GetSavedFloat("ach_stat_peak_players");
+        _statPointsSpent = GetSavedFloat("ach_stat_points_spent");
+        _statPowerupsOwned = GetSavedFloat("ach_stat_powerups_owned");
+        _statPlatformSwitch = GetSavedFloat("ach_stat_switcheroo");
+        _statLowGravAirtime = GetSavedFloat("ach_stat_zerog");
+        _statComebackKid = GetSavedFloat("ach_stat_comeback");
+    }
+
+    private float GetSavedFloat(string key)
+    {
+        return PlayerData.TryGetFloat(_localPlayer, key, out float val) ? val : 0f;
+    }
+
+    private int GetSavedInt(string key)
+    {
+        return PlayerData.TryGetInt(_localPlayer, key, out int val) ? val : 0;
+    }
+
+    private void ProcessDailyAndSessionMilestones()
+    {
+        if (!Utilities.IsValid(_localPlayer)) return;
+
+        System.DateTime nowUtc = System.DateTime.UtcNow;
+        int todayDay = (int)(nowUtc.Ticks / System.TimeSpan.TicksPerDay);
+        int nowUnix = (int)(nowUtc.Ticks / System.TimeSpan.TicksPerSecond);
+        bool isVr = _localPlayer.IsUserInVR();
+        int currentPlatform = isVr ? 1 : 2;
+
+        int lastVisitDay = GetSavedInt("ach_last_visit_day");
+        int lastVrDay = GetSavedInt("ach_last_vr_day");
+        int lastDeskDay = GetSavedInt("ach_last_desk_day");
+        int lastHybridDay = GetSavedInt("ach_last_hybrid_day");
+        int lastWeekendDay = GetSavedInt("ach_last_wknd_day");
+
+        // Comeback Kid (7+ UTC days away)
+        if (lastVisitDay > 0 && (todayDay - lastVisitDay) >= 7 && _statComebackKid < 1f)
         {
-            _statInteractions = isDelta ? (_statInteractions + val) : val;
-            PlayerData.SetFloat("ach_stat_interact", _statInteractions);
-            EvaluateAllMatching(id, _statInteractions);
-            return;
+            _statComebackKid = 1f;
+            PlayerData.SetFloat("ach_stat_comeback", _statComebackKid);
         }
 
-        if (isDelta)
+        // Daily Regular (consecutive UTC days on any platform)
+        if (todayDay != lastVisitDay)
         {
-            string key = "ach_custom_" + id;
-            float nextVal = LoadFloat(key, 0f) + val;
-            PlayerData.SetFloat(key, nextVal);
-            EvaluateAllMatching(id, nextVal);
+            _statStreakAny = (lastVisitDay > 0 && todayDay == lastVisitDay + 1) ? (_statStreakAny + 1f) : 1f;
+            lastVisitDay = todayDay;
+            PlayerData.SetInt("ach_last_visit_day", lastVisitDay);
+            PlayerData.SetFloat("ach_stat_streak_any", _statStreakAny);
+        }
+
+        // Headset Habit & Desktop Devotee
+        if (isVr)
+        {
+            if (todayDay != lastVrDay)
+            {
+                _statStreakVr = (lastVrDay > 0 && todayDay == lastVrDay + 1) ? (_statStreakVr + 1f) : 1f;
+                lastVrDay = todayDay;
+                PlayerData.SetInt("ach_last_vr_day", lastVrDay);
+                PlayerData.SetFloat("ach_stat_streak_vr", _statStreakVr);
+            }
         }
         else
         {
-            EvaluateAllMatching(id, val);
+            if (todayDay != lastDeskDay)
+            {
+                _statStreakDesktop = (lastDeskDay > 0 && todayDay == lastDeskDay + 1) ? (_statStreakDesktop + 1f) : 1f;
+                lastDeskDay = todayDay;
+                PlayerData.SetInt("ach_last_desk_day", lastDeskDay);
+                PlayerData.SetFloat("ach_stat_streak_desk", _statStreakDesktop);
+            }
         }
-		RefreshBoardUI();
+
+        // Hybrid Traveler (both VR & Desktop on same UTC day)
+        if (lastVrDay == todayDay && lastDeskDay == todayDay && lastHybridDay != todayDay)
+        {
+            _statBothPlatformsDays += 1f;
+            PlayerData.SetInt("ach_last_hybrid_day", todayDay);
+            PlayerData.SetFloat("ach_stat_hybrid", _statBothPlatformsDays);
+        }
+
+        // Weekend Regular (Saturday or Sunday UTC)
+        if ((nowUtc.DayOfWeek == System.DayOfWeek.Saturday || nowUtc.DayOfWeek == System.DayOfWeek.Sunday) && lastWeekendDay != todayDay)
+        {
+            _statWeekendVisits += 1f;
+            PlayerData.SetInt("ach_last_wknd_day", todayDay);
+            PlayerData.SetFloat("ach_stat_weekend", _statWeekendVisits);
+        }
+
+        // Switcheroo (VR <-> Desktop within 15 minutes)
+        int prevPlatform = GetSavedInt("ach_prev_plat");
+        int prevSeenSec = GetSavedInt("ach_prev_seen_sec");
+        if (prevPlatform != 0 && prevPlatform != currentPlatform && (nowUnix - prevSeenSec) <= 900 && _statPlatformSwitch < 1f)
+        {
+            _statPlatformSwitch = 1f;
+            PlayerData.SetFloat("ach_stat_switcheroo", _statPlatformSwitch);
+        }
+
+        PlayerData.SetInt("ach_prev_plat", currentPlatform);
+        PlayerData.SetInt("ach_prev_seen_sec", nowUnix);
     }
 
-    public override void InputJump(bool value, VRC.Udon.Common.UdonInputEventArgs args)
+    public float GetStatValue(string statId)
     {
-        if (!value || !_playerDataReady || !Utilities.IsValid(_localPlayer)) return;
-        if (_localPlayer.IsPlayerGrounded())
+        switch (statId)
         {
-            _statJumps += 1f;
-            PlayerData.SetFloat("ach_stat_jumps", _statJumps);
-            EvaluateAllMatching("jumps", _statJumps);
-			RefreshBoardUI();
-        }
-    }
-
-    public void PollTrackingLoop()
-    {
-        SendCustomEventDelayedSeconds(nameof(PollTrackingLoop), pollInterval);
-        if (!_playerDataReady || !Utilities.IsValid(_localPlayer)) return;
-
-        _statPlaytime += pollInterval;
-        _statSessionTime += pollInterval;
-        EvaluateAllMatching("playtime", _statPlaytime);
-        EvaluateAllMatching("session_time", _statSessionTime);
-
-        int playerCount = VRCPlayerApi.GetPlayerCount();
-        if (playerCount <= loneWolfMaxPlayers)
-        {
-            _statLoneWolfTime += pollInterval;
-            EvaluateAllMatching("lonewolf", _statLoneWolfTime);
-        }
-        if (playerCount >= socialiteMinPlayers)
-        {
-            _statSocialiteTime += pollInterval;
-            EvaluateAllMatching("socialite", _statSocialiteTime);
-        }
-
-        Vector3 currentPos = _localPlayer.GetPosition();
-        if (currentPos.y > _statPeakY)
-        {
-            _statPeakY = currentPos.y;
-            EvaluateAllMatching("y_high_altitude", _statPeakY);
-        }
-        if (currentPos.y >= ceilingY)
-        {
-            EvaluateAllMatching("y_ceiling", 1f);
-        }
-        if (currentPos.y <= deathPlaneY)
-        {
-            EvaluateAllMatching("y_death_plane", 1f);
-        }
-
-        bool movedMeaningfully = false;
-        if (_hasLastPos)
-        {
-            Vector3 flatA = new Vector3(_lastPos.x, 0f, _lastPos.z);
-            Vector3 flatB = new Vector3(currentPos.x, 0f, currentPos.z);
-            float step = Vector3.Distance(flatA, flatB);
-            if (step > 0.05f && step < maxStepDistance)
-            {
-                _statDistance += step;
-                movedMeaningfully = true;
-                EvaluateAllMatching("distance", _statDistance);
-            }
-
-            float dy = currentPos.y - _lastPos.y;
-            if (dy > 0.05f && dy < maxStepDistance)
-            {
-                _statVerticalClimb += dy;
-                movedMeaningfully = true;
-                EvaluateAllMatching("vertical_climb", _statVerticalClimb);
-            }
-            else if (dy < -0.05f && Mathf.Abs(dy) < maxStepDistance)
-            {
-                _statFallDistance += Mathf.Abs(dy);
-                EvaluateAllMatching("fall_distance", _statFallDistance);
-            }
-        }
-        _lastPos = currentPos;
-        _hasLastPos = true;
-
-        float horizSpeed = new Vector3(_localPlayer.GetVelocity().x, 0f, _localPlayer.GetVelocity().z).magnitude;
-        if (horizSpeed >= sprintSpeedThreshold)
-        {
-            _statSprintTime += pollInterval;
-            EvaluateAllMatching("sprint_time", _statSprintTime);
-        }
-
-        bool grounded = _localPlayer.IsPlayerGrounded();
-        if (!grounded && !_wasGrounded)
-        {
-            _statAirborneTime += pollInterval;
-            EvaluateAllMatching("airborne", _statAirborneTime);
-        }
-        _wasGrounded = grounded;
-
-        VRCPlayerApi.TrackingData headData = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head);
-        float pitch = Mathf.DeltaAngle(0f, headData.rotation.eulerAngles.x);
-        if (_nodCooldown > 0f) _nodCooldown -= pollInterval;
-
-        if (_hasHeadPitch && _nodCooldown <= 0f)
-        {
-            if (Mathf.Abs(pitch - _lastHeadPitch) >= headNodPitchDelta)
-            {
-                _statHeadNods += 1f;
-                _nodCooldown = 1.2f;
-                EvaluateAllMatching("head_nods", _statHeadNods);
-            }
-        }
-        _lastHeadPitch = pitch;
-        _hasHeadPitch = true;
-
-        if (!movedMeaningfully && grounded && horizSpeed < 0.1f)
-        {
-            _statStillTime += pollInterval;
-            EvaluateAllMatching("still_time", _statStillTime);
-        }
-
-        Quaternion leftEyeRot = _localPlayer.GetBoneRotation(HumanBodyBones.LeftEye);
-        if (headData.rotation != Quaternion.identity && leftEyeRot != Quaternion.identity)
-        {
-            Quaternion relEye = Quaternion.Inverse(headData.rotation) * leftEyeRot;
-            float yaw = Mathf.DeltaAngle(0f, relEye.eulerAngles.y);
-            if (Mathf.Abs(yaw) >= sideEyeYawThreshold)
-            {
-                _statSideEyeTime += pollInterval;
-                EvaluateAllMatching("sideeye", _statSideEyeTime);
-            }
-        }
-
-        if (IsGazingAtAnyPlayer(headData))
-        {
-            _statStaringTime += pollInterval;
-            EvaluateAllMatching("staring", _statStaringTime);
-        }
-
-        int hour = System.DateTime.Now.Hour;
-        if (hour >= 0 && hour < 4)
-        {
-            EvaluateAllMatching("nightowl", 1f);
-        }
-        else if (hour >= 5 && hour < 8)
-        {
-            EvaluateAllMatching("earlybird", 1f);
-        }
-
-        if (Mathf.FloorToInt(_statPlaytime) % 10 == 0)
-        {
-            SaveTrackedStats();
-        }
-		if (_playerDataReady)
-{
-    RefreshBoardUI();
-	}
-    }
-
-    private bool IsGazingAtAnyPlayer(VRCPlayerApi.TrackingData headData)
-    {
-        VRCPlayerApi[] players = new VRCPlayerApi[VRCPlayerApi.GetPlayerCount()];
-        VRCPlayerApi.GetPlayers(players);
-        Vector3 lookDir = headData.rotation * Vector3.forward;
-
-        for (int i = 0; i < players.Length; i++)
-        {
-            VRCPlayerApi p = players[i];
-            if (!Utilities.IsValid(p) || p.isLocal) continue;
-            Vector3 otherHead = p.GetBonePosition(HumanBodyBones.Head);
-            if (otherHead == Vector3.zero) otherHead = p.GetPosition() + Vector3.up * 1.5f;
-
-            Vector3 toTarget = otherHead - headData.position;
-            float dist = toTarget.magnitude;
-            if (dist < 0.2f || dist > 10f) continue;
-
-            float angle = Vector3.Angle(lookDir, toTarget / dist);
-            if (angle <= stareAngleThreshold) return true;
-        }
-        return false;
-    }
-
-
-	
-	public override void InputGrab(bool value, VRC.Udon.Common.UdonInputEventArgs args)
-{
-    if (!value || !_playerDataReady || !Utilities.IsValid(_localPlayer)) return;
-
-    _statInteractions += 1f;
-    PlayerData.SetFloat("ach_stat_interact", _statInteractions);
-    EvaluateAllMatching("interactions", _statInteractions);
-}
-
-
-    private void SaveTrackedStats()
-    {
-        PlayerData.SetFloat("ach_stat_dist", _statDistance);
-        PlayerData.SetFloat("ach_stat_climb", _statVerticalClimb);
-        PlayerData.SetFloat("ach_stat_fall", _statFallDistance);
-        PlayerData.SetFloat("ach_stat_sprint", _statSprintTime);
-        PlayerData.SetFloat("ach_stat_time", _statPlaytime);
-        PlayerData.SetFloat("ach_stat_respawns", _statRespawns);
-        PlayerData.SetFloat("ach_stat_peaky", _statPeakY);
-        PlayerData.SetFloat("ach_stat_still", _statStillTime);
-        PlayerData.SetFloat("ach_stat_nods", _statHeadNods);
-        PlayerData.SetFloat("ach_stat_lonewolf", _statLoneWolfTime);
-        PlayerData.SetFloat("ach_stat_social", _statSocialiteTime);
-        PlayerData.SetFloat("ach_stat_air", _statAirborneTime);
-        PlayerData.SetFloat("ach_stat_sideeye", _statSideEyeTime);
-        PlayerData.SetFloat("ach_stat_staring", _statStaringTime);
-    }
-
-    private void EvaluateAllMatching(string id, float value)
-    {
-        bool anyUnlocked = false;
-        int totalEarnedPoints = 0;
-
-        for (int i = 0; i < _defCount; i++)
-        {
-            AchievementDefinition def = _defs[i];
-            if (def == null || def.achievementId != id) continue;
-
-            int currentTier = _unlockedTiers[i];
-            int maxTier = def.GetTierCount();
-            if (currentTier >= maxTier) continue;
-
-            int newTier = def.EvaluateTier(value);
-            if (newTier > currentTier)
-            {
-                for (int t = currentTier + 1; t <= newTier; t++)
-                {
-                    int pts = def.GetPointsForTier(t);
-                    totalEarnedPoints += pts;
-                    EnqueueToast(i, t, pts);
-                }
-
-                _unlockedTiers[i] = newTier;
-                PlayerData.SetInt("ach_tier_" + id, newTier);
-                def.ApplyDirectUnlocks(newTier);
-
-                if (powerupShop != null && !string.IsNullOrEmpty(def.autoGrantPowerupId)
-                    && def.directUnlockAtTier > 0 && newTier >= def.directUnlockAtTier)
-                {
-                    powerupShop.GrantFreePowerup(def.autoGrantPowerupId);
-                }
-
-                anyUnlocked = true;
-            }
-        }
-
-        if (anyUnlocked)
-        {
-            if (powerupShop != null && totalEarnedPoints > 0)
-            {
-                powerupShop.AwardPoints(totalEarnedPoints);
-            }
-            RefreshBoardUI();
-            CheckCompletionist();
+            case "jumps": return _statJumps;
+            case "distance": return _statDistance;
+            case "climb": return _statClimb;
+            case "fall_distance": return _statFallDistance;
+            case "sprint_time": return _statSprintTime;
+            case "airborne": return _statAirborneTime;
+            case "playtime": return _statPlaytime;
+            case "session_time": return _statSessionTime;
+            case "respawns": return _statRespawns;
+            case "y_high_altitude": return _statHighAltitude;
+            case "y_ceiling": return _statCeilingHit;
+            case "y_death_plane": return _statDeathPlaneHit;
+            case "still_time": return _statStillTime;
+            case "head_nods": return _statHeadNods;
+            case "interactions": return _statInteractions;
+            case "vr_join": return _statVrJoin;
+            case "desktop_join": return _statDesktopJoin;
+            case "streak_any": return _statStreakAny;
+            case "streak_vr": return _statStreakVr;
+            case "streak_desktop": return _statStreakDesktop;
+            case "both_platforms_days": return _statBothPlatformsDays;
+            case "weekend_visits": return _statWeekendVisits;
+            case "instance_peak_players": return _statInstancePeakPlayers;
+            case "points_spent": return _statPointsSpent;
+            case "powerups_owned": return _statPowerupsOwned;
+            case "platform_switch_session": return _statPlatformSwitch;
+            case "low_grav_airtime": return _statLowGravAirtime;
+            case "return_after_absence": return _statComebackKid;
+            default:
+                return Utilities.IsValid(_localPlayer) ? GetSavedFloat("ach_custom_" + statId) : 0f;
         }
     }
 
-    private void CheckCompletionist()
+    private void SetStatValue(string statId, float value)
     {
-        int compIndex = -1;
-        bool allDone = true;
-
-        for (int i = 0; i < _defCount; i++)
+        switch (statId)
         {
-            AchievementDefinition def = _defs[i];
+            case "interactions":
+                _statInteractions = value;
+                PlayerData.SetFloat("ach_stat_interact", value);
+                break;
+            case "points_spent":
+                _statPointsSpent = value;
+                PlayerData.SetFloat("ach_stat_points_spent", value);
+                break;
+            case "powerups_owned":
+                _statPowerupsOwned = value;
+                PlayerData.SetFloat("ach_stat_powerups_owned", value);
+                break;
+            default:
+                PlayerData.SetFloat("ach_custom_" + statId, value);
+                break;
+        }
+    }
+
+    private void EvaluateAllAchievements(bool showToasts)
+    {
+        if (achievements == null) return;
+        for (int i = 0; i < achievements.Length; i++)
+        {
+            AchievementDefinition def = achievements[i];
             if (def == null) continue;
-            if (def.achievementId == "completionist")
+            EvaluateSingleAchievement(i, GetStatValue(def.statId), showToasts);
+        }
+    }
+
+    private void EvaluateAllMatching(string statId, float currentVal)
+    {
+        if (achievements == null) return;
+        for (int i = 0; i < achievements.Length; i++)
+        {
+            AchievementDefinition def = achievements[i];
+            if (def != null && def.statId == statId)
             {
-                compIndex = i;
-                continue;
+                EvaluateSingleAchievement(i, currentVal, true);
             }
-            if (def.isHidden) continue;
+        }
+    }
 
-            if (_unlockedTiers[i] < def.GetTierCount())
+    private void EvaluateSingleAchievement(int achIndex, float currentVal, bool showToasts)
+    {
+        AchievementDefinition def = achievements[achIndex];
+        if (def == null || def.tierTargets == null || def.tierTargets.Length == 0) return;
+
+        string tierKey = "ach_tier_" + def.id;
+        int unlockedTier = Utilities.IsValid(_localPlayer) ? GetSavedInt(tierKey) : 0;
+        int maxTiers = def.tierTargets.Length;
+
+        bool changed = false;
+        while (unlockedTier < maxTiers && currentVal >= def.tierTargets[unlockedTier])
+        {
+            int reward = (def.tierPoints != null && unlockedTier < def.tierPoints.Length)
+                ? def.tierPoints[unlockedTier]
+                : 10;
+
+            unlockedTier++;
+            _availablePoints += reward;
+            changed = true;
+
+            if (showToasts)
             {
-                allDone = false;
+                EnqueueToast(achIndex, unlockedTier, reward);
             }
         }
 
-        if (compIndex >= 0 && allDone && _unlockedTiers[compIndex] == 0)
+        if (changed)
         {
-            AchievementDefinition compDef = _defs[compIndex];
-            int pts = compDef.GetPointsForTier(1);
-            _unlockedTiers[compIndex] = 1;
-            PlayerData.SetInt("ach_tier_completionist", 1);
-            compDef.ApplyDirectUnlocks(1);
-            if (powerupShop != null && pts > 0) powerupShop.AwardPoints(pts);
-            EnqueueToast(compIndex, 1, pts);
-            RefreshBoardUI();
+            PlayerData.SetInt(tierKey, unlockedTier);
+            PlayerData.SetInt("ach_points", _availablePoints);
+            ApplyAchievementWorldToggles(def, unlockedTier > 0);
         }
     }
 
-    private void EnqueueToast(int defIndex, int tier, int points)
+    private void ApplyAchievementWorldToggles(AchievementDefinition def, bool unlocked)
     {
-        if (_qCount >= QUEUE_CAP) return;
-        _queueDefIndex[_qTail] = defIndex;
-        _queueTier[_qTail] = tier;
-        _queuePoints[_qTail] = points;
-        _qTail = (_qTail + 1) % QUEUE_CAP;
-        _qCount++;
-    }
-
-    private void Update()
-    {
-        if (!_isShowingToast && _qCount > 0)
+        if (!unlocked) return;
+        if (def.activeObjects != null)
         {
-            StartNextToast();
+            for (int i = 0; i < def.activeObjects.Length; i++)
+            {
+                if (def.activeObjects[i] != null) def.activeObjects[i].SetActive(true);
+            }
         }
-
-        if (_isShowingToast)
+        if (def.inactiveObjects != null)
         {
-            UpdateToastHeadAnchor(false);
-            AnimateToast();
+            for (int i = 0; i < def.inactiveObjects.Length; i++)
+            {
+                if (def.inactiveObjects[i] != null) def.inactiveObjects[i].SetActive(false);
+            }
         }
     }
 
-    private void UpdateToastHeadAnchor(bool snapImmediately)
+    public int GetAvailablePoints()
     {
-        if (toastHudAnchor == null || !Utilities.IsValid(_localPlayer)) return;
-
-        VRCPlayerApi.TrackingData head = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head);
-        Vector3 targetPos = head.position + (head.rotation * new Vector3(hudLocalOffset.x, hudLocalOffset.y, hudDistance));
-        Quaternion targetRot = head.rotation;
-
-        if (snapImmediately)
-        {
-            toastHudAnchor.SetPositionAndRotation(targetPos, targetRot);
-        }
-        else
-        {
-            float lerpFactor = 1f - Mathf.Exp(-hudFollowSharpness * Time.deltaTime);
-            toastHudAnchor.position = Vector3.Lerp(toastHudAnchor.position, targetPos, lerpFactor);
-            toastHudAnchor.rotation = Quaternion.Slerp(toastHudAnchor.rotation, targetRot, lerpFactor);
-        }
+        return _availablePoints;
     }
 
-    private void StartNextToast()
+    public bool TrySpendPoints(int cost)
     {
-        int defIndex = _queueDefIndex[_qHead];
-        int tier = _queueTier[_qHead];
-        int pts = _queuePoints[_qHead];
-        _qHead = (_qHead + 1) % QUEUE_CAP;
-        _qCount--;
-
-        AchievementDefinition def = _defs[defIndex];
-        if (def == null) return;
-
-        _isShowingToast = true;
-        _toastTimer = 0f;
-
-        if (toastTitleText != null) toastTitleText.text = def.title;
-        if (toastDescText != null) toastDescText.text = def.description;
-
-        int maxTier = def.GetTierCount();
-        string tierLabel = maxTier > 1 ? ("TIER " + tier + " / " + maxTier) : "UNLOCKED";
-        if (pts > 0) tierLabel += "  (+" + pts + " PTS)";
-        if (toastTierText != null) toastTierText.text = tierLabel;
-
-        if (toastIconImage != null)
-        {
-            Sprite icon = def.icon != null ? def.icon : fallbackIcon;
-            toastIconImage.sprite = icon;
-            toastIconImage.enabled = icon != null;
-        }
-
-        if (toastAudioSource != null)
-        {
-            AudioClip clip = def.unlockSound != null ? def.unlockSound : defaultUnlockSound;
-            if (clip != null) toastAudioSource.PlayOneShot(clip, soundVolume);
-        }
-
-        UpdateToastHeadAnchor(true);
-
-        if (toastPanel != null)
-        {
-            toastPanel.gameObject.SetActive(true);
-        }
-    }
-
-    private void AnimateToast()
-    {
-        if (toastPanel == null)
-        {
-            _isShowingToast = false;
-            return;
-        }
-
-        _toastTimer += Time.deltaTime;
-        float totalTime = toastAnimDuration * 2f + toastDisplayDuration;
-
-        if (_toastTimer >= totalTime)
-        {
-            toastPanel.gameObject.SetActive(false);
-            toastPanel.anchoredPosition = _toastHomePos;
-            toastPanel.localScale = Vector3.one;
-            _isShowingToast = false;
-            return;
-        }
-
-        float t;
-        if (_toastTimer < toastAnimDuration)
-        {
-            float raw = Mathf.Clamp01(_toastTimer / toastAnimDuration);
-            t = 1f - Mathf.Pow(1f - raw, 3f);
-        }
-        else if (_toastTimer > toastAnimDuration + toastDisplayDuration)
-        {
-            float raw = Mathf.Clamp01((_toastTimer - toastAnimDuration - toastDisplayDuration) / toastAnimDuration);
-            t = 1f - Mathf.Pow(raw, 3f);
-        }
-        else
-        {
-            t = 1f;
-        }
-
-        if (toastCanvasGroup != null) toastCanvasGroup.alpha = t;
-
-        if (toastAnimationMode == 0)
-        {
-            toastPanel.anchoredPosition = _toastHomePos;
-            float scale = Mathf.Lerp(0.4f, 1f, t);
-            toastPanel.localScale = new Vector3(scale, scale, 1f);
-        }
-        else
-        {
-            toastPanel.localScale = Vector3.one;
-            Vector2 startOffset = Vector2.zero;
-            if (toastAnimationMode == 1) startOffset = new Vector2(0f, -slideOffsetPixels);
-            else if (toastAnimationMode == 2) startOffset = new Vector2(0f, slideOffsetPixels);
-            else if (toastAnimationMode == 3) startOffset = new Vector2(slideOffsetPixels, 0f);
-            else if (toastAnimationMode == 4) startOffset = new Vector2(-slideOffsetPixels, 0f);
-
-            toastPanel.anchoredPosition = Vector2.Lerp(_toastHomePos + startOffset, _toastHomePos, t);
-        }
+        if (cost < 0 || _availablePoints < cost) return false;
+        _availablePoints -= cost;
+        PlayerData.SetInt("ach_points", _availablePoints);
+        RefreshBoardUI();
+        return true;
     }
 
     private void BuildBoardRows()
     {
-        if (boardContentRoot == null || achievementRowTemplate == null) return;
-        achievementRowTemplate.SetActive(false);
+        if (achievements == null || boardContentRoot == null || achievementRowTemplate == null) return;
 
-        for (int i = 0; i < _defCount; i++)
+        int count = achievements.Length;
+        _spawnedRows = new GameObject[count];
+        _rowTitleTexts = new TextMeshProUGUI[count];
+        _rowDescTexts = new TextMeshProUGUI[count];
+        _rowTierTexts = new TextMeshProUGUI[count];
+        _rowProgressTexts = new TextMeshProUGUI[count];
+        _rowFillImages = new Image[count];
+        _rowIconImages = new Image[count];
+
+        for (int i = 0; i < count; i++)
         {
-            AchievementDefinition def = _defs[i];
-            if (def == null) continue;
-            GameObject row = Instantiate(achievementRowTemplate, boardContentRoot);
-            row.name = "AchRow_" + def.achievementId;
+            GameObject row = Object.Instantiate(achievementRowTemplate, boardContentRoot);
+            row.name = "AchRow_" + i;
             row.SetActive(true);
             _spawnedRows[i] = row;
+
+            Transform tTitle = row.transform.Find("TitleText");
+            Transform tDesc = row.transform.Find("DescText");
+            Transform tTier = row.transform.Find("TierText");
+            Transform tProg = row.transform.Find("ProgressText");
+            Transform tFill = row.transform.Find("ProgressBarBg/Fill");
+            Transform tIcon = row.transform.Find("Icon");
+
+            if (tTitle != null) _rowTitleTexts[i] = tTitle.GetComponent<TextMeshProUGUI>();
+            if (tDesc != null) _rowDescTexts[i] = tDesc.GetComponent<TextMeshProUGUI>();
+            if (tTier != null) _rowTierTexts[i] = tTier.GetComponent<TextMeshProUGUI>();
+            if (tProg != null) _rowProgressTexts[i] = tProg.GetComponent<TextMeshProUGUI>();
+            if (tFill != null) _rowFillImages[i] = tFill.GetComponent<Image>();
+            if (tIcon != null) _rowIconImages[i] = tIcon.GetComponent<Image>();
         }
-        RefreshBoardUI();
-    }
-
-    private float GetCurrentMetricValue(string id)
-    {
-        if (string.IsNullOrEmpty(id)) return 0f;
-        if (id == "jumps") return _statJumps;
-        if (id == "distance") return _statDistance;
-        if (id == "vertical_climb") return _statVerticalClimb;
-        if (id == "fall_distance") return _statFallDistance;
-        if (id == "sprint_time") return _statSprintTime;
-        if (id == "playtime") return _statPlaytime;
-        if (id == "session_time") return _statSessionTime;
-        if (id == "respawns") return _statRespawns;
-        if (id == "y_high_altitude") return _statPeakY;
-        if (id == "still_time") return _statStillTime;
-        if (id == "head_nods") return _statHeadNods;
-        if (id == "lonewolf") return _statLoneWolfTime;
-        if (id == "socialite") return _statSocialiteTime;
-        if (id == "interactions") return _statInteractions;
-        if (id == "airborne") return _statAirborneTime;
-        if (id == "sideeye") return _statSideEyeTime;
-        if (id == "staring") return _statStaringTime;
-
-        if (!_playerDataReady || !Utilities.IsValid(_localPlayer)) return 0f;
-        string customKey = "ach_custom_" + id;
-        if (PlayerData.HasKey(_localPlayer, customKey))
-        {
-            return PlayerData.GetFloat(_localPlayer, customKey);
-        }
-
-        return 0f;
-    }
-
-    private string FormatProgressNumber(float value)
-    {
-        float rounded = Mathf.Round(value);
-        if (Mathf.Abs(value - rounded) < 0.05f)
-        {
-            return ((int)rounded).ToString();
-        }
-        return value.ToString("0.0");
     }
 
     public void RefreshBoardUI()
     {
-        int totalUnlockedTiers = 0;
-        int totalPossibleTiers = 0;
-
-        for (int i = 0; i < _defCount; i++)
+        if (pointsText != null)
         {
-            AchievementDefinition def = _defs[i];
-            if (def == null) continue;
-
-            int maxTier = def.GetTierCount();
-            int curTier = _unlockedTiers[i];
-            totalUnlockedTiers += curTier;
-            totalPossibleTiers += maxTier;
-
-            GameObject row = _spawnedRows[i];
-            if (row == null) continue;
-
-            bool hidden = def.isHidden && curTier == 0;
-
-            Transform iconTr = row.transform.Find("Icon");
-            if (iconTr != null)
-            {
-                Image img = iconTr.GetComponent<Image>();
-                if (img != null)
-                {
-                    Sprite sp = def.icon != null ? def.icon : fallbackIcon;
-                    img.sprite = sp;
-                    img.color = curTier > 0 ? Color.white : new Color(0.35f, 0.35f, 0.35f, 0.8f);
-                }
-            }
-
-            Transform titleTr = row.transform.Find("TitleText");
-            if (titleTr != null)
-            {
-                TextMeshProUGUI tmp = titleTr.GetComponent<TextMeshProUGUI>();
-                if (tmp != null) tmp.text = hidden ? "???" : def.title;
-            }
-
-            Transform descTr = row.transform.Find("DescText");
-            if (descTr != null)
-            {
-                TextMeshProUGUI tmp = descTr.GetComponent<TextMeshProUGUI>();
-                if (tmp != null) tmp.text = hidden ? "Hidden Achievement" : def.description;
-            }
-
-Transform tierTr = row.transform.Find("TierText");
-            Transform progTr = row.transform.Find("ProgressText");
-            Transform barBgTr = row.transform.Find("ProgressBarBg");
-            Transform barFillTr = barBgTr != null ? barBgTr.Find("Fill") : null;
-
-            float fillRatio = 0f;
-
-            if (tierTr != null)
-            {
-                TextMeshProUGUI tmp = tierTr.GetComponent<TextMeshProUGUI>();
-                if (tmp != null)
-                {
-                    if (hidden)
-                    {
-                        tmp.text = "???";
-                        tmp.color = new Color(0.55f, 0.55f, 0.6f);
-                    }
-                    else if (curTier >= maxTier)
-                    {
-                        tmp.text = "Tier : " + curTier + " / " + maxTier + " (MAX)";
-                        tmp.color = new Color(0.3f, 0.95f, 0.55f);
-                        fillRatio = 1f;
-                    }
-                    else
-                    {
-                        tmp.text = "Tier : " + curTier + " / " + maxTier;
-                        tmp.color = curTier > 0 ? new Color(0.45f, 0.88f, 1f) : new Color(0.8f, 0.84f, 0.9f);
-                    }
-                }
-            }
-
-            if (progTr != null)
-            {
-                TextMeshProUGUI progTmp = progTr.GetComponent<TextMeshProUGUI>();
-                if (progTmp != null)
-                {
-                    if (hidden)
-                    {
-                        progTmp.text = "";
-                    }
-                    else if (curTier >= maxTier)
-                    {
-                        float finalGoal = (def.tierThresholds != null && def.tierThresholds.Length > 0)
-                            ? def.tierThresholds[def.tierThresholds.Length - 1]
-                            : 1f;
-                        float currentVal = Mathf.Max(GetCurrentMetricValue(def.achievementId), finalGoal);
-                        string unit = string.IsNullOrEmpty(def.progressUnitLabel) ? "" : (" " + def.progressUnitLabel);
-                        progTmp.text = FormatProgressNumber(currentVal) + " / " + FormatProgressNumber(finalGoal) + unit;
-                        progTmp.color = new Color(0.3f, 0.95f, 0.55f);
-                        fillRatio = 1f;
-                    }
-                    else
-                    {
-                        float prevGoal = (def.tierThresholds != null && curTier > 0 && curTier - 1 < def.tierThresholds.Length)
-                            ? def.tierThresholds[curTier - 1]
-                            : 0f;
-                        float nextGoal = (def.tierThresholds != null && curTier < def.tierThresholds.Length)
-                            ? def.tierThresholds[curTier]
-                            : 1f;
-                        float currentVal = GetCurrentMetricValue(def.achievementId);
-
-                        string unit = string.IsNullOrEmpty(def.progressUnitLabel) ? "" : (" " + def.progressUnitLabel);
-                        progTmp.text = FormatProgressNumber(currentVal) + " / " + FormatProgressNumber(nextGoal) + unit;
-                        progTmp.color = new Color(0.75f, 0.82f, 0.9f);
-
-                        float span = Mathf.Max(0.0001f, nextGoal - prevGoal);
-                        fillRatio = Mathf.Clamp01((currentVal - prevGoal) / span);
-                    }
-                }
-            }
-
-            if (barBgTr != null)
-            {
-                barBgTr.gameObject.SetActive(!hidden);
-            }
-
-            if (barFillTr != null)
-            {
-                Image fillImg = barFillTr.GetComponent<Image>();
-                if (fillImg != null)
-                {
-                    fillImg.type = Image.Type.Filled;
-                    fillImg.fillMethod = Image.FillMethod.Horizontal;
-                    fillImg.fillOrigin = (int)Image.OriginHorizontal.Left;
-                    fillImg.fillAmount = fillRatio;
-                    fillImg.color = curTier >= maxTier
-                        ? new Color(0.3f, 0.95f, 0.55f)
-                        : new Color(0.25f, 0.75f, 1f);
-                }
-            }
+            pointsText.text = "Points: " + _availablePoints;
         }
 
-        if (boardSummaryText != null)
+        if (achievements == null || _spawnedRows == null) return;
+
+        int totalTiersUnlocked = 0;
+        int totalTiersPossible = 0;
+
+        for (int i = 0; i < achievements.Length; i++)
         {
-            boardSummaryText.text = "PROGRESS: " + totalUnlockedTiers + " / " + totalPossibleTiers + " TIERS UNLOCKED";
+            AchievementDefinition def = achievements[i];
+            if (def == null) continue;
+
+            int maxTiers = (def.tierTargets != null) ? def.tierTargets.Length : 1;
+            int unlockedTier = Utilities.IsValid(_localPlayer) ? GetSavedInt("ach_tier_" + def.id) : 0;
+            if (unlockedTier > maxTiers) unlockedTier = maxTiers;
+
+            totalTiersUnlocked += unlockedTier;
+            totalTiersPossible += maxTiers;
+
+            bool isHiddenLocked = def.isHidden && unlockedTier == 0;
+            if (_spawnedRows[i] != null)
+            {
+                _spawnedRows[i].SetActive(!isHiddenLocked);
+            }
+            if (isHiddenLocked) continue;
+
+            float currentVal = GetStatValue(def.statId);
+            int targetIdx = Mathf.Min(unlockedTier, maxTiers - 1);
+            float targetVal = (def.tierTargets != null && def.tierTargets.Length > 0) ? def.tierTargets[targetIdx] : 1f;
+            float prevTarget = (unlockedTier > 0 && def.tierTargets != null) ? def.tierTargets[unlockedTier - 1] : 0f;
+
+            float fillRatio = (unlockedTier >= maxTiers)
+                ? 1f
+                : Mathf.Clamp01((currentVal - prevTarget) / Mathf.Max(0.0001f, targetVal - prevTarget));
+
+            if (_rowTitleTexts[i] != null) _rowTitleTexts[i].text = def.title;
+            if (_rowDescTexts[i] != null) _rowDescTexts[i].text = def.description;
+            if (_rowTierTexts[i] != null) _rowTierTexts[i].text = "Tier : " + unlockedTier + " / " + maxTiers;
+            if (_rowProgressTexts[i] != null)
+            {
+                string unitStr = string.IsNullOrEmpty(def.unitLabel) ? "" : (" " + def.unitLabel);
+                _rowProgressTexts[i].text = Mathf.FloorToInt(currentVal) + " / " + Mathf.FloorToInt(targetVal) + unitStr;
+            }
+            if (_rowFillImages[i] != null) _rowFillImages[i].fillAmount = fillRatio;
+            if (_rowIconImages[i] != null && def.icon != null) _rowIconImages[i].sprite = def.icon;
+        }
+
+        if (summaryText != null)
+        {
+            summaryText.text = "Tiers Unlocked: " + totalTiersUnlocked + " / " + totalTiersPossible;
+        }
+    }
+
+    private void EnqueueToast(int achIndex, int tier, int points)
+    {
+        if (_toastCount >= MAX_TOAST_QUEUE) return;
+        _toastAchIndices[_toastTail] = achIndex;
+        _toastTiers[_toastTail] = tier;
+        _toastPoints[_toastTail] = points;
+        _toastTail = (_toastTail + 1) % MAX_TOAST_QUEUE;
+        _toastCount++;
+
+        if (!_toastShowing)
+        {
+            TryShowNextToast();
+        }
+    }
+
+    private void TryShowNextToast()
+    {
+        if (_toastCount <= 0 || toastPanel == null) return;
+
+        int achIndex = _toastAchIndices[_toastHead];
+        int tier = _toastTiers[_toastHead];
+        int points = _toastPoints[_toastHead];
+        _toastHead = (_toastHead + 1) % MAX_TOAST_QUEUE;
+        _toastCount--;
+
+        AchievementDefinition def = achievements[achIndex];
+        if (def == null) return;
+
+        if (toastTitleText != null) toastTitleText.text = def.title + " (Tier " + tier + ")";
+        if (toastDescText != null) toastDescText.text = def.description;
+        if (toastPointsText != null) toastPointsText.text = "+" + points + " pts";
+        if (toastIcon != null && def.icon != null) toastIcon.sprite = def.icon;
+
+        toastPanel.SetActive(true);
+        _toastShowing = true;
+        _toastTimer = toastDuration;
+
+        if (toastAudioSource != null && unlockSound != null)
+        {
+            toastAudioSource.PlayOneShot(unlockSound);
         }
     }
 }

@@ -35,6 +35,18 @@ ACH | desktop_user | Keyboard Warrior | 1 | | 1 | 60 | 1 | | Enter the world in 
 ACH | secret_finder | Hidden Cache | 1 | | 1 | 125 | 1 | vip_door | Discover a hidden trigger or secret room!
 ACH | completionist | Completionist | 0 | | 1 | 300 | 1 | | Unlock every non-hidden achievement.
 
+ACH | streak_any | Daily Regular | Visit the world on consecutive days. | streak_any | 2,5,10,21,30 | 10,25,50,100,200 | days | false
+ACH | streak_vr | Headset Habit | Visit the world in VR on consecutive days. | streak_vr | 2,4,7,14,30 | 15,30,60,120,250 | days | false
+ACH | streak_desktop | Desktop Devotee | Visit the world on Desktop on consecutive days. | streak_desktop | 2,4,7,14,30 | 15,30,60,120,250 | days | false
+ACH | both_platforms_days | Hybrid Traveler | Log in on both VR and Desktop on the same day. | both_platforms_days | 1,3,7,14,25 | 20,40,80,150,300 | days | false
+ACH | weekend_visits | Weekend Regular | Visit the world on Saturdays or Sundays. | weekend_visits | 2,5,10,20,40 | 10,25,50,100,200 | days | false
+ACH | instance_peak_players | Full House | Be in an instance with a crowd of players. | instance_peak_players | 5,10,20,35,50 | 10,25,50,100,200 | players | false
+ACH | points_spent | Shopaholic | Spend achievement points in the Powerup Shop. | points_spent | 50,150,400,1000,2500 | 10,25,50,100,200 | pts | false
+ACH | powerups_owned | Perk Collector | Unlock unique powerups from the shop. | powerups_owned | 1,3,5,8,12 | 15,35,75,150,300 | perks | false
+ACH | platform_switch_session | Switcheroo | Switch between Desktop and VR within 15 minutes. | platform_switch_session | 1 | 50 | switch | true
+ACH | low_grav_airtime | Zero-G Aficionado | Stay airborne for 15 straight seconds in low gravity. | low_grav_airtime | 1 | 50 | unlock | true
+ACH | return_after_absence | Comeback Kid | Return to the world after 7 or more days away. | return_after_absence | 1 | 50 | unlock | true
+
 
 # ==============================================================================
 # POWERUPS / AURAS / PERKS

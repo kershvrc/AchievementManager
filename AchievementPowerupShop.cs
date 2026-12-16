@@ -9,375 +9,305 @@ using VRC.Udon.Common;
 [UdonBehaviourSyncMode(BehaviourSyncMode.None)]
 public class AchievementPowerupShop : UdonSharpBehaviour
 {
-    [Header("Modular Powerups Root")]
-    public Transform powerupsRoot;
+    [Header("References")]
+    public AchievementManager achievementManager;
+    public PowerupDefinition[] powerups;
 
-    [Header("World Shop UI References")]
-    public TextMeshProUGUI pointsBalanceText;
+    [Header("Shop UI")]
     public Transform shopContentRoot;
     public GameObject shopRowTemplate;
+    public TextMeshProUGUI shopPointsText;
 
-    [Header("Audio")]
-    public AudioSource shopAudioSource;
-    public AudioClip purchaseClip;
-    public AudioClip toggleClip;
-    public AudioClip deniedClip;
-
-    [Header("World Baseline Movement Settings")]
+    [Header("Base Locomotion Defaults")]
     public float baseWalkSpeed = 2f;
     public float baseRunSpeed = 4f;
+    public float baseStrafeSpeed = 2f;
     public float baseJumpImpulse = 3f;
     public float baseGravityStrength = 1f;
 
-    [Header("ClientSim Testing")]
-    public int debugPointsToAdd = 100;
-
-    private const int MAX_POWERUPS = 64;
-    private PowerupDefinition[] _powerups = new PowerupDefinition[MAX_POWERUPS];
-    private GameObject[] _shopRows = new GameObject[MAX_POWERUPS];
-    private int _powerupCount;
+    [Header("Aura Follow Settings")]
+    public float auraFollowSpeed = 12f;
 
     private VRCPlayerApi _localPlayer;
-    private bool _dataReady;
-    private int _pointsBalance;
+    private bool _restored;
 
-    // Combined active modifiers
-    private bool _canDoubleJump;
-    private int _maxAirJumps;
-    private float _doubleJumpVel = 6.2f;
+    private bool[] _owned;
+    private bool[] _equipped;
     private int _airJumpsUsed;
+    private float _dashCooldownTimer;
 
-    private bool _canAirDash;
-    private int _maxAirDashes;
-    private float _airDashSpeed = 10.5f;
-    private float _airDashLift = 1.5f;
-    private int _airDashesUsed;
-
-    private bool _capFallSpeed;
-    private float _maxFallSpeed = -2.5f;
+    private GameObject[] _spawnedRows;
+    private TextMeshProUGUI[] _rowTitleTexts;
+    private TextMeshProUGUI[] _rowDescTexts;
+    private TextMeshProUGUI[] _rowCostTexts;
+    private TextMeshProUGUI[] _rowButtonTexts;
+    private Image[] _rowIconImages;
 
     private void Start()
     {
         _localPlayer = Networking.LocalPlayer;
-        CollectPowerups();
+        int count = (powerups != null) ? powerups.Length : 0;
+        _owned = new bool[count];
+        _equipped = new bool[count];
+
+        if (shopRowTemplate != null)
+        {
+            shopRowTemplate.SetActive(false);
+        }
+
         BuildShopRows();
-        SendCustomEventDelayedSeconds(nameof(EnsureClientSimReady), 1.0f);
-    }
-
-    public void EnsureClientSimReady()
-    {
-        if (!_dataReady)
-        {
-            _dataReady = true;
-            RefreshShopUI();
-        }
-    }
-
-    public void AddDebugPoints()
-    {
-        _dataReady = true;
-        _pointsBalance += debugPointsToAdd;
-        if (Utilities.IsValid(_localPlayer))
-        {
-            PlayerData.SetInt("ach_points", _pointsBalance);
-        }
         RefreshShopUI();
     }
 
-    private void CollectPowerups()
+    public override void OnPlayerRestored(VRCPlayerApi player)
     {
-        _powerupCount = 0;
-        if (powerupsRoot == null) return;
+        if (player == null || !player.isLocal) return;
 
-        int count = powerupsRoot.childCount;
-        for (int i = 0; i < count; i++)
+        _localPlayer = player;
+        _restored = true;
+
+        int ownedCount = 0;
+        if (powerups != null)
         {
-            Transform child = powerupsRoot.GetChild(i);
-            if (!child.gameObject.activeSelf) continue;
-            PowerupDefinition p = child.GetComponent<PowerupDefinition>();
-            if (p != null && _powerupCount < MAX_POWERUPS)
+            for (int i = 0; i < powerups.Length; i++)
             {
-                _powerups[_powerupCount] = p;
-                _powerupCount++;
+                PowerupDefinition p = powerups[i];
+                if (p == null) continue;
+
+                _owned[i] = PlayerData.TryGetBool(_localPlayer, "pwr_own_" + p.id, out bool isOwned) && isOwned;
+                _equipped[i] = _owned[i] && PlayerData.TryGetBool(_localPlayer, "pwr_eq_" + p.id, out bool isEq) && isEq;
+
+                if (_owned[i]) ownedCount++;
             }
         }
-    }
 
-    public void LoadFromPlayerData(VRCPlayerApi localPlayer)
-    {
-        _localPlayer = localPlayer;
-        _pointsBalance = PlayerData.HasKey(_localPlayer, "ach_points")
-            ? PlayerData.GetInt(_localPlayer, "ach_points")
-            : 0;
-
-        for (int i = 0; i < _powerupCount; i++)
-        {
-            PowerupDefinition p = _powerups[i];
-            p.isPurchased = PlayerData.HasKey(_localPlayer, "pwr_own_" + p.powerupId)
-                && PlayerData.GetInt(_localPlayer, "pwr_own_" + p.powerupId) == 1;
-            p.isEnabled = p.isPurchased
-                && PlayerData.HasKey(_localPlayer, "pwr_on_" + p.powerupId)
-                && PlayerData.GetInt(_localPlayer, "pwr_on_" + p.powerupId) == 1;
-        }
-
-        _dataReady = true;
-        ReapplyAllActivePowerups();
+        ReportOwnedCount(ownedCount);
+        ApplyAllActivePowerups();
         RefreshShopUI();
-    }
-
-    public void AwardPoints(int amount)
-    {
-        _dataReady = true;
-        if (amount <= 0) return;
-        _pointsBalance += amount;
-        if (Utilities.IsValid(_localPlayer))
-        {
-            PlayerData.SetInt("ach_points", _pointsBalance);
-        }
-        RefreshShopUI();
-    }
-
-    public void GrantFreePowerup(string powerupId)
-    {
-        if (string.IsNullOrEmpty(powerupId)) return;
-        for (int i = 0; i < _powerupCount; i++)
-        {
-            PowerupDefinition p = _powerups[i];
-            if (p.powerupId == powerupId && !p.isPurchased)
-            {
-                p.isPurchased = true;
-                p.isEnabled = true;
-                if (Utilities.IsValid(_localPlayer))
-                {
-                    PlayerData.SetInt("pwr_own_" + p.powerupId, 1);
-                    PlayerData.SetInt("pwr_on_" + p.powerupId, 1);
-                }
-                ReapplyAllActivePowerups();
-                RefreshShopUI();
-                return;
-            }
-        }
-    }
-
-    [HideInInspector] public int clickedShopIndex = -1;
-    public void OnShopRowClicked()
-    {
-        int idx = clickedShopIndex;
-        clickedShopIndex = -1;
-        if (idx < 0 || idx >= _powerupCount) return;
-        _dataReady = true;
-
-        PowerupDefinition p = _powerups[idx];
-        if (!p.isPurchased)
-        {
-            if (_pointsBalance >= p.pointCost)
-            {
-                _pointsBalance -= p.pointCost;
-                p.isPurchased = true;
-                p.isEnabled = true;
-                if (Utilities.IsValid(_localPlayer))
-                {
-                    PlayerData.SetInt("ach_points", _pointsBalance);
-                    PlayerData.SetInt("pwr_own_" + p.powerupId, 1);
-                    PlayerData.SetInt("pwr_on_" + p.powerupId, 1);
-                }
-                PlayClip(purchaseClip);
-                ReapplyAllActivePowerups();
-                RefreshShopUI();
-            }
-            else
-            {
-                PlayClip(deniedClip);
-            }
-        }
-        else
-        {
-            p.isEnabled = !p.isEnabled;
-            if (Utilities.IsValid(_localPlayer))
-            {
-                PlayerData.SetInt("pwr_on_" + p.powerupId, p.isEnabled ? 1 : 0);
-            }
-            PlayClip(toggleClip);
-            ReapplyAllActivePowerups();
-            RefreshShopUI();
-        }
-    }
-
-    private void PlayClip(AudioClip clip)
-    {
-        if (shopAudioSource != null && clip != null)
-            shopAudioSource.PlayOneShot(clip);
-    }
-
-    public void ReapplyAllActivePowerups()
-    {
-        _canDoubleJump = false;
-        _maxAirJumps = 0;
-        _doubleJumpVel = 6.2f;
-
-        _canAirDash = false;
-        _maxAirDashes = 0;
-        _airDashSpeed = 10.5f;
-        _airDashLift = 1.5f;
-
-        _capFallSpeed = false;
-        _maxFallSpeed = -2.5f;
-
-        float walkMult = 1f;
-        float runMult = 1f;
-        float jumpMult = 1f;
-        float gravMult = 1f;
-
-        for (int i = 0; i < _powerupCount; i++)
-        {
-            PowerupDefinition p = _powerups[i];
-            bool active = p.isPurchased && p.isEnabled;
-
-            if (p.activeObjects != null)
-            {
-                for (int j = 0; j < p.activeObjects.Length; j++)
-                {
-                    if (p.activeObjects[j] != null)
-                    {
-                        p.activeObjects[j].SetActive(active);
-                        if (active && p.auraScale > 0f && Mathf.Abs(p.auraScale - 1f) > 0.001f)
-                        {
-                            p.activeObjects[j].transform.localScale = Vector3.one * p.auraScale;
-                        }
-                    }
-                }
-            }
-            if (p.inactiveObjects != null)
-            {
-                for (int j = 0; j < p.inactiveObjects.Length; j++)
-                {
-                    if (p.inactiveObjects[j] != null)
-                        p.inactiveObjects[j].SetActive(!active);
-                }
-            }
-
-            if (!active) continue;
-
-            if (p.grantsDoubleJump)
-            {
-                _canDoubleJump = true;
-                _maxAirJumps = Mathf.Max(_maxAirJumps, p.extraAirJumps);
-                _doubleJumpVel = Mathf.Max(_doubleJumpVel, p.doubleJumpVelocity);
-            }
-
-            if (p.grantsAirDash)
-            {
-                _canAirDash = true;
-                _maxAirDashes = Mathf.Max(_maxAirDashes, p.maxAirDashes);
-                _airDashSpeed = Mathf.Max(_airDashSpeed, p.airDashSpeed);
-                _airDashLift = Mathf.Max(_airDashLift, p.airDashUpwardLift);
-            }
-
-            if (p.capFallSpeed)
-            {
-                _capFallSpeed = true;
-                _maxFallSpeed = Mathf.Max(_maxFallSpeed, p.maxFallSpeed);
-            }
-
-            walkMult *= p.walkSpeedMultiplier;
-            runMult *= p.runSpeedMultiplier;
-            jumpMult *= p.jumpImpulseMultiplier;
-            gravMult *= p.gravityMultiplier;
-        }
-
-        if (Utilities.IsValid(_localPlayer))
-        {
-            _localPlayer.SetWalkSpeed(baseWalkSpeed * walkMult);
-            _localPlayer.SetRunSpeed(baseRunSpeed * runMult);
-            _localPlayer.SetJumpImpulse(baseJumpImpulse * jumpMult);
-            _localPlayer.SetGravityStrength(baseGravityStrength * gravMult);
-        }
-    }
-
-    public override void OnPlayerRespawn(VRCPlayerApi player)
-    {
-        if (player != null && player.isLocal)
-        {
-            _airJumpsUsed = 0;
-            _airDashesUsed = 0;
-            ReapplyAllActivePowerups();
-        }
     }
 
     private void Update()
     {
-        if (!Utilities.IsValid(_localPlayer)) return;
+        if (!Utilities.IsValid(_localPlayer) || powerups == null) return;
 
-        bool grounded = _localPlayer.IsPlayerGrounded();
-        if (grounded)
+        if (_dashCooldownTimer > 0f)
+        {
+            _dashCooldownTimer -= Time.deltaTime;
+        }
+
+        if (_localPlayer.IsPlayerGrounded())
         {
             _airJumpsUsed = 0;
-            _airDashesUsed = 0;
         }
-        else if (_capFallSpeed)
+
+        // Fall speed cap & aura follow updates
+        float maxFallCap = -999f;
+        Vector3 playerPos = _localPlayer.GetPosition();
+        Quaternion playerRot = _localPlayer.GetRotation();
+
+        for (int i = 0; i < powerups.Length; i++)
         {
-            Vector3 vel = _localPlayer.GetVelocity();
-            if (vel.y < _maxFallSpeed)
+            PowerupDefinition p = powerups[i];
+            if (p == null || !_equipped[i]) continue;
+
+            if (p.maxFallSpeed > 0f)
             {
-                _localPlayer.SetVelocity(new Vector3(vel.x, _maxFallSpeed, vel.z));
+                float cap = -Mathf.Abs(p.maxFallSpeed);
+                if (cap > maxFallCap) maxFallCap = cap;
+            }
+
+            if (p.auraObject != null)
+            {
+                p.auraObject.SetActive(true);
+                float bob = (p.auraBobAmplitude > 0f)
+                    ? Mathf.Sin(Time.time * p.auraBobFrequency) * p.auraBobAmplitude
+                    : 0f;
+                Vector3 targetPos = playerPos + (playerRot * p.auraOffset) + new Vector3(0f, bob, 0f);
+                p.auraObject.transform.position = Vector3.Lerp(p.auraObject.transform.position, targetPos, Time.deltaTime * auraFollowSpeed);
             }
         }
 
-        Vector3 playerPos = _localPlayer.GetPosition();
-        for (int i = 0; i < _powerupCount; i++)
+        if (maxFallCap > -999f && !_localPlayer.IsPlayerGrounded())
         {
-            PowerupDefinition p = _powerups[i];
-            if (p.isPurchased && p.isEnabled && p.followLocalPlayerPosition && p.activeObjects != null)
+            Vector3 vel = _localPlayer.GetVelocity();
+            if (vel.y < maxFallCap)
             {
-                for (int j = 0; j < p.activeObjects.Length; j++)
-                {
-                    if (p.activeObjects[j] != null)
-                        p.activeObjects[j].transform.position = playerPos + p.auraOffset;
-                }
+                vel.y = maxFallCap;
+                _localPlayer.SetVelocity(vel);
             }
         }
     }
 
     public override void InputJump(bool value, UdonInputEventArgs args)
     {
-        if (!value || !Utilities.IsValid(_localPlayer)) return;
+        if (!value || !Utilities.IsValid(_localPlayer) || powerups == null) return;
         if (_localPlayer.IsPlayerGrounded()) return;
 
-        if (_canDoubleJump && _airJumpsUsed < _maxAirJumps)
+        int maxExtraJumps = 0;
+        float airDashImpulse = 0f;
+
+        for (int i = 0; i < powerups.Length; i++)
+        {
+            PowerupDefinition p = powerups[i];
+            if (p == null || !_equipped[i]) continue;
+
+            if (p.extraAirJumps > maxExtraJumps) maxExtraJumps = p.extraAirJumps;
+            if (p.airDashImpulse > airDashImpulse) airDashImpulse = p.airDashImpulse;
+        }
+
+        if (_airJumpsUsed < maxExtraJumps)
         {
             _airJumpsUsed++;
             Vector3 vel = _localPlayer.GetVelocity();
-            _localPlayer.SetVelocity(new Vector3(vel.x, _doubleJumpVel, vel.z));
-            return;
-        }
+            vel.y = _localPlayer.GetJumpImpulse();
+            _localPlayer.SetVelocity(vel);
 
-        if (_canAirDash && _airDashesUsed < _maxAirDashes)
+            if (airDashImpulse > 0f && _dashCooldownTimer <= 0f)
+            {
+                _dashCooldownTimer = 1.0f;
+                Vector3 forward = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head).rotation * Vector3.forward;
+                forward.y = 0f;
+                if (forward.sqrMagnitude > 0.001f)
+                {
+                    _localPlayer.SetVelocity(_localPlayer.GetVelocity() + forward.normalized * airDashImpulse);
+                }
+            }
+        }
+    }
+
+    public void OnShopRowClicked(int index)
+    {
+        if (!_restored || powerups == null || index < 0 || index >= powerups.Length) return;
+
+        PowerupDefinition p = powerups[index];
+        if (p == null) return;
+
+        if (!_owned[index])
         {
-            _airDashesUsed++;
-            Quaternion headRot = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head).rotation;
-            Vector3 forward = headRot * Vector3.forward;
-            forward.y = 0f;
-            if (forward.sqrMagnitude < 0.001f) forward = _localPlayer.GetRotation() * Vector3.forward;
-            forward.Normalize();
+            if (achievementManager == null || !achievementManager.TrySpendPoints(p.cost))
+            {
+                RefreshShopUI();
+                return;
+            }
 
-            Vector3 dashVel = forward * _airDashSpeed;
-            dashVel.y = Mathf.Max(_localPlayer.GetVelocity().y, _airDashLift);
-            _localPlayer.SetVelocity(dashVel);
+            _owned[index] = true;
+            _equipped[index] = true;
+            PlayerData.SetBool("pwr_own_" + p.id, true);
+            PlayerData.SetBool("pwr_eq_" + p.id, true);
+
+            // Report Shopaholic (points_spent) and Perk Collector (powerups_owned)
+            achievementManager.reportStatId = "points_spent";
+            achievementManager.reportValue = p.cost;
+            achievementManager.reportIsDelta = true;
+            achievementManager.ReportStatEvent();
+
+            int ownedCount = 0;
+            for (int i = 0; i < _owned.Length; i++)
+            {
+                if (_owned[i]) ownedCount++;
+            }
+            ReportOwnedCount(ownedCount);
         }
+        else
+        {
+            _equipped[index] = !_equipped[index];
+            PlayerData.SetBool("pwr_eq_" + p.id, _equipped[index]);
+        }
+
+        ApplyAllActivePowerups();
+        RefreshShopUI();
+    }
+
+    private void ReportOwnedCount(int ownedCount)
+    {
+        if (achievementManager == null) return;
+        achievementManager.reportStatId = "powerups_owned";
+        achievementManager.reportValue = ownedCount;
+        achievementManager.reportIsDelta = false;
+        achievementManager.ReportStatEvent();
+    }
+
+    public void ApplyAllActivePowerups()
+    {
+        if (!Utilities.IsValid(_localPlayer) || powerups == null) return;
+
+        float speedMult = 1f;
+        float jumpMult = 1f;
+        float gravMult = 1f;
+
+        for (int i = 0; i < powerups.Length; i++)
+        {
+            PowerupDefinition p = powerups[i];
+            if (p == null) continue;
+
+            bool active = _equipped[i];
+
+            if (active)
+            {
+                if (p.speedMultiplier > 0f) speedMult *= p.speedMultiplier;
+                if (p.jumpMultiplier > 0f) jumpMult *= p.jumpMultiplier;
+                if (p.gravityMultiplier > 0f) gravMult *= p.gravityMultiplier;
+            }
+
+            if (p.auraObject != null && !active)
+            {
+                p.auraObject.SetActive(false);
+            }
+
+            if (p.activeObjects != null)
+            {
+                for (int j = 0; j < p.activeObjects.Length; j++)
+                {
+                    if (p.activeObjects[j] != null) p.activeObjects[j].SetActive(active);
+                }
+            }
+
+            if (p.inactiveObjects != null)
+            {
+                for (int j = 0; j < p.inactiveObjects.Length; j++)
+                {
+                    if (p.inactiveObjects[j] != null) p.inactiveObjects[j].SetActive(!active);
+                }
+            }
+        }
+
+        _localPlayer.SetWalkSpeed(baseWalkSpeed * speedMult);
+        _localPlayer.SetRunSpeed(baseRunSpeed * speedMult);
+        _localPlayer.SetStrafeSpeed(baseStrafeSpeed * speedMult);
+        _localPlayer.SetJumpImpulse(baseJumpImpulse * jumpMult);
+        _localPlayer.SetGravityStrength(baseGravityStrength * gravMult);
     }
 
     private void BuildShopRows()
     {
-        if (shopContentRoot == null || shopRowTemplate == null) return;
-        shopRowTemplate.SetActive(false);
+        if (powerups == null || shopContentRoot == null || shopRowTemplate == null) return;
 
-        for (int i = 0; i < _powerupCount; i++)
+        int count = powerups.Length;
+        _spawnedRows = new GameObject[count];
+        _rowTitleTexts = new TextMeshProUGUI[count];
+        _rowDescTexts = new TextMeshProUGUI[count];
+        _rowCostTexts = new TextMeshProUGUI[count];
+        _rowButtonTexts = new TextMeshProUGUI[count];
+        _rowIconImages = new Image[count];
+
+        for (int i = 0; i < count; i++)
         {
-            PowerupDefinition p = _powerups[i];
-            GameObject row = Instantiate(shopRowTemplate, shopContentRoot);
-            row.name = "ShopRow_" + p.powerupId;
+            GameObject row = Object.Instantiate(shopRowTemplate, shopContentRoot);
+            row.name = "ShopRow_" + i;
             row.SetActive(true);
-            _shopRows[i] = row;
+            _spawnedRows[i] = row;
+
+            Transform tTitle = row.transform.Find("TitleText");
+            Transform tDesc = row.transform.Find("DescText");
+            Transform tCost = row.transform.Find("CostText");
+            Transform tBtnText = row.transform.Find("ActionButton/Label");
+            Transform tIcon = row.transform.Find("Icon");
+
+            if (tTitle != null) _rowTitleTexts[i] = tTitle.GetComponent<TextMeshProUGUI>();
+            if (tDesc != null) _rowDescTexts[i] = tDesc.GetComponent<TextMeshProUGUI>();
+            if (tCost != null) _rowCostTexts[i] = tCost.GetComponent<TextMeshProUGUI>();
+            if (tBtnText != null) _rowButtonTexts[i] = tBtnText.GetComponent<TextMeshProUGUI>();
+            if (tIcon != null) _rowIconImages[i] = tIcon.GetComponent<Image>();
 
             ShopRowProxy proxy = row.GetComponentInChildren<ShopRowProxy>();
             if (proxy != null)
@@ -386,65 +316,31 @@ public class AchievementPowerupShop : UdonSharpBehaviour
                 proxy.rowIndex = i;
             }
         }
-        RefreshShopUI();
     }
 
     public void RefreshShopUI()
     {
-        if (pointsBalanceText != null)
+        int pts = (achievementManager != null) ? achievementManager.GetAvailablePoints() : 0;
+        if (shopPointsText != null)
         {
-            pointsBalanceText.text = "POINTS: " + _pointsBalance;
+            shopPointsText.text = "Available Points: " + pts;
         }
 
-        for (int i = 0; i < _powerupCount; i++)
+        if (powerups == null || _spawnedRows == null) return;
+
+        for (int i = 0; i < powerups.Length; i++)
         {
-            PowerupDefinition p = _powerups[i];
-            GameObject row = _shopRows[i];
-            if (row == null) continue;
+            PowerupDefinition p = powerups[i];
+            if (p == null) continue;
 
-            Transform iconTr = row.transform.Find("Icon");
-            if (iconTr != null)
+            if (_rowTitleTexts[i] != null) _rowTitleTexts[i].text = p.title;
+            if (_rowDescTexts[i] != null) _rowDescTexts[i].text = p.description;
+            if (_rowCostTexts[i] != null) _rowCostTexts[i].text = _owned[i] ? "OWNED" : (p.cost + " pts");
+            if (_rowButtonTexts[i] != null)
             {
-                Image img = iconTr.GetComponent<Image>();
-                if (img != null && p.icon != null) img.sprite = p.icon;
+                _rowButtonTexts[i].text = !_owned[i] ? "Buy" : (_equipped[i] ? "Equipped" : "Equip");
             }
-
-            Transform titleTr = row.transform.Find("TitleText");
-            if (titleTr != null)
-            {
-                TextMeshProUGUI tmp = titleTr.GetComponent<TextMeshProUGUI>();
-                if (tmp != null) tmp.text = p.displayName;
-            }
-
-            Transform descTr = row.transform.Find("DescText");
-            if (descTr != null)
-            {
-                TextMeshProUGUI tmp = descTr.GetComponent<TextMeshProUGUI>();
-                if (tmp != null) tmp.text = p.description;
-            }
-
-            Transform btnTr = row.transform.Find("ActionButton");
-            if (btnTr != null)
-            {
-                Image btnImg = btnTr.GetComponent<Image>();
-                TextMeshProUGUI btnTmp = btnTr.GetComponentInChildren<TextMeshProUGUI>();
-
-                if (!p.isPurchased)
-                {
-                    bool canAfford = _pointsBalance >= p.pointCost;
-                    if (btnTmp != null) btnTmp.text = "BUY (" + p.pointCost + " PTS)";
-                    if (btnImg != null) btnImg.color = canAfford
-                        ? new Color(0.2f, 0.65f, 0.95f)
-                        : new Color(0.3f, 0.32f, 0.38f);
-                }
-                else
-                {
-                    if (btnTmp != null) btnTmp.text = p.isEnabled ? "ACTIVE (ON)" : "EQUIP (OFF)";
-                    if (btnImg != null) btnImg.color = p.isEnabled
-                        ? new Color(0.22f, 0.78f, 0.45f)
-                        : new Color(0.45f, 0.48f, 0.55f);
-                }
-            }
+            if (_rowIconImages[i] != null && p.icon != null) _rowIconImages[i].sprite = p.icon;
         }
     }
 }
