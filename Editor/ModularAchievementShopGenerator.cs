@@ -8,7 +8,7 @@ using VRC.SDK3.Components;
 
 public class ModularAchievementShopGenerator : EditorWindow
 {
-    [MenuItem("Tools/Generate Achievement Board + Powerup Shop")]
+    [MenuItem("Tools/KershVRC/Generate Achievement Board + Powerup Shop")]
 	
 	
     public static void GeneratePrefab()

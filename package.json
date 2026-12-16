@@ -1,10 +1,10 @@
 {
     "name":  "com.kershvrc.achievementmanager",
     "displayName":  "Achievement Manager",
-    "version":  "0.0.7",
+    "version":  "0.0.8",
     "unity":  "2022.3",
     "description":  "Achievement Manager tool for VRChat.",
-    "url":  "https://github.com/kershvrc/AchievementManager/releases/download/0.0.7/com.kershvrc.achievementmanager-0.0.7.zip",
+    "url":  "https://github.com/kershvrc/AchievementManager/releases/download/0.0.8/com.kershvrc.achievementmanager-0.0.8.zip",
     "author":  {
                    "name":  "kershvrc",
                    "url":  "https://github.com/kershvrc"

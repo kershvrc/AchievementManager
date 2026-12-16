@@ -9,9 +9,9 @@ using UdonSharpEditor;
 
 public class AchievementsTxtSyncTool : EditorWindow
 {
-    private const string TxtAssetPath = "Assets/!!!Admin System/AchievementManager/AchievementsAndPowerups.txt";
+    private const string TxtAssetPath = "Packages/AchievementManager/AchievementsAndPowerups.txt";
 
-    [MenuItem("Tools/Sync Achievements & Powerups From TXT")]
+    [MenuItem("Tools/KershVRC/Sync Achievements & Powerups From TXT")]
     public static void SyncFromTxt()
     {
         if (!File.Exists(TxtAssetPath))
