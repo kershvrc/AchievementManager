@@ -10,20 +10,25 @@ using VRC.Udon.Common;
 public class AchievementManager : UdonSharpBehaviour
 {
     [Header("Catalog")]
+    public Transform definitionsRoot;
     public AchievementDefinition[] achievements;
 
     [Header("Board UI")]
     public Transform boardContentRoot;
     public GameObject achievementRowTemplate;
     public TextMeshProUGUI pointsText;
-    public TextMeshProUGUI summaryText;
+    public TextMeshProUGUI boardSummaryText;
 
     [Header("Head-Locked Toast HUD")]
     public Transform toastHudAnchor;
     public GameObject toastPanel;
+    public RectTransform toastPanelRect;
+    public CanvasGroup toastCanvasGroup;
     public Image toastIcon;
+    public Image toastIconImage;
     public TextMeshProUGUI toastTitleText;
     public TextMeshProUGUI toastDescText;
+    public TextMeshProUGUI toastTierText;
     public TextMeshProUGUI toastPointsText;
     public AudioSource toastAudioSource;
     public AudioClip unlockSound;
@@ -31,6 +36,7 @@ public class AchievementManager : UdonSharpBehaviour
     public Vector3 headToastOffset = new Vector3(0f, -0.18f, 0.95f);
 
     [Header("World Bounds & Tracking")]
+    public AchievementPowerupShop powerupShop;
     public float pollInterval = 0.5f;
     public float ceilingY = 120f;
     public float deathPlaneY = -50f;
@@ -46,7 +52,6 @@ public class AchievementManager : UdonSharpBehaviour
     private bool _playerDataReady;
     private Vector3 _lastPos;
     private bool _hasLastPos;
-    private bool _wasGrounded = true;
     private float _lastHeadPitch;
     private bool _hasHeadPitch;
     private float _nodCooldown;
@@ -71,7 +76,7 @@ public class AchievementManager : UdonSharpBehaviour
     private float _statVrJoin;
     private float _statDesktopJoin;
 
-    // Locked-in 11 new achievement stats
+    // 11 new achievement stats
     private float _statStreakAny;
     private float _statStreakVr;
     private float _statStreakDesktop;
@@ -95,7 +100,7 @@ public class AchievementManager : UdonSharpBehaviour
     private Image[] _rowFillImages;
     private Image[] _rowIconImages;
 
-    // Toast queue (fixed circular buffer for UdonSharp)
+    // Toast queue
     private const int MAX_TOAST_QUEUE = 32;
     private int[] _toastAchIndices = new int[MAX_TOAST_QUEUE];
     private int[] _toastTiers = new int[MAX_TOAST_QUEUE];
@@ -111,18 +116,56 @@ public class AchievementManager : UdonSharpBehaviour
         _localPlayer = Networking.LocalPlayer;
         _sessionStartTime = Time.time;
 
+        CollectDefinitionsFromRootIfNeeded();
+
         if (achievementRowTemplate != null)
         {
             achievementRowTemplate.SetActive(false);
         }
 
-        if (toastPanel != null)
-        {
-            toastPanel.SetActive(false);
-        }
+        SetToastVisible(false);
 
         BuildBoardRows();
         SendCustomEventDelayedSeconds(nameof(PollTrackingLoop), pollInterval);
+    }
+
+    private void CollectDefinitionsFromRootIfNeeded()
+    {
+        if (definitionsRoot == null) return;
+        int childCount = definitionsRoot.childCount;
+        if (childCount <= 0) return;
+
+        if (achievements == null || achievements.Length == 0)
+        {
+            AchievementDefinition[] found = new AchievementDefinition[childCount];
+            int count = 0;
+            for (int i = 0; i < childCount; i++)
+            {
+                AchievementDefinition def = definitionsRoot.GetChild(i).GetComponent<AchievementDefinition>();
+                if (def != null)
+                {
+                    found[count++] = def;
+                }
+            }
+
+            achievements = new AchievementDefinition[count];
+            for (int i = 0; i < count; i++)
+            {
+                achievements[i] = found[i];
+            }
+        }
+    }
+
+    private void SetToastVisible(bool visible)
+    {
+        if (toastPanel != null) toastPanel.SetActive(visible);
+        if (toastPanelRect != null) toastPanelRect.gameObject.SetActive(visible);
+        if (toastCanvasGroup != null)
+        {
+            toastCanvasGroup.alpha = visible ? 1f : 0f;
+            toastCanvasGroup.blocksRaycasts = false;
+            toastCanvasGroup.interactable = false;
+        }
     }
 
     private void LateUpdate()
@@ -187,7 +230,7 @@ public class AchievementManager : UdonSharpBehaviour
             if (_toastTimer <= 0f)
             {
                 _toastShowing = false;
-                if (toastPanel != null) toastPanel.SetActive(false);
+                SetToastVisible(false);
                 TryShowNextToast();
             }
         }
@@ -202,18 +245,15 @@ public class AchievementManager : UdonSharpBehaviour
         Vector3 pos = _localPlayer.GetPosition();
         bool grounded = _localPlayer.IsPlayerGrounded();
 
-        // Time stats
         _statPlaytime += dt;
         _statSessionTime = Time.time - _sessionStartTime;
         PlayerData.SetFloat("ach_stat_playtime", _statPlaytime);
         EvaluateAllMatching("playtime", _statPlaytime);
         EvaluateAllMatching("session_time", _statSessionTime);
 
-        // Keep Switcheroo last-seen timestamp fresh while active
         int nowUnix = (int)(System.DateTime.UtcNow.Ticks / System.TimeSpan.TicksPerSecond);
         PlayerData.SetInt("ach_prev_seen_sec", nowUnix);
 
-        // Movement & vertical tracking
         if (_hasLastPos)
         {
             Vector3 delta = pos - _lastPos;
@@ -245,7 +285,7 @@ public class AchievementManager : UdonSharpBehaviour
             {
                 _statClimb += delta.y;
                 PlayerData.SetFloat("ach_stat_climb", _statClimb);
-                EvaluateAllMatching("climb", _statClimb);
+                EvaluateAllMatching("vertical_climb", _statClimb);
             }
             else if (delta.y < -0.01f && delta.y > -80f)
             {
@@ -257,7 +297,6 @@ public class AchievementManager : UdonSharpBehaviour
         _lastPos = pos;
         _hasLastPos = true;
 
-        // Airborne & Zero-G Aficionado (15s continuous low-grav airtime)
         if (!grounded)
         {
             _statAirborneTime += dt;
@@ -283,9 +322,7 @@ public class AchievementManager : UdonSharpBehaviour
         {
             _currentLowGravAirStreak = 0f;
         }
-        _wasGrounded = grounded;
 
-        // Altitude & world coordinate triggers
         if (pos.y > _statHighAltitude)
         {
             _statHighAltitude = pos.y;
@@ -307,7 +344,6 @@ public class AchievementManager : UdonSharpBehaviour
             EvaluateAllMatching("y_death_plane", _statDeathPlaneHit);
         }
 
-        // Full House (instance player count peak)
         int playerCount = VRCPlayerApi.GetPlayerCount();
         if (playerCount > _statInstancePeakPlayers)
         {
@@ -316,7 +352,6 @@ public class AchievementManager : UdonSharpBehaviour
             EvaluateAllMatching("instance_peak_players", _statInstancePeakPlayers);
         }
 
-        // Head nod detection
         VRCPlayerApi.TrackingData headData = _localPlayer.GetTrackingData(VRCPlayerApi.TrackingDataType.Head);
         float pitch = headData.rotation.eulerAngles.x;
         if (pitch > 180f) pitch -= 360f;
@@ -371,7 +406,6 @@ public class AchievementManager : UdonSharpBehaviour
         PlayerData.SetFloat("ach_stat_vr", _statVrJoin);
         PlayerData.SetFloat("ach_stat_desktop", _statDesktopJoin);
 
-        // New 11 achievements
         _statStreakAny = GetSavedFloat("ach_stat_streak_any");
         _statStreakVr = GetSavedFloat("ach_stat_streak_vr");
         _statStreakDesktop = GetSavedFloat("ach_stat_streak_desk");
@@ -411,14 +445,12 @@ public class AchievementManager : UdonSharpBehaviour
         int lastHybridDay = GetSavedInt("ach_last_hybrid_day");
         int lastWeekendDay = GetSavedInt("ach_last_wknd_day");
 
-        // Comeback Kid (7+ UTC days away)
         if (lastVisitDay > 0 && (todayDay - lastVisitDay) >= 7 && _statComebackKid < 1f)
         {
             _statComebackKid = 1f;
             PlayerData.SetFloat("ach_stat_comeback", _statComebackKid);
         }
 
-        // Daily Regular (consecutive UTC days on any platform)
         if (todayDay != lastVisitDay)
         {
             _statStreakAny = (lastVisitDay > 0 && todayDay == lastVisitDay + 1) ? (_statStreakAny + 1f) : 1f;
@@ -427,7 +459,6 @@ public class AchievementManager : UdonSharpBehaviour
             PlayerData.SetFloat("ach_stat_streak_any", _statStreakAny);
         }
 
-        // Headset Habit & Desktop Devotee
         if (isVr)
         {
             if (todayDay != lastVrDay)
@@ -449,7 +480,6 @@ public class AchievementManager : UdonSharpBehaviour
             }
         }
 
-        // Hybrid Traveler (both VR & Desktop on same UTC day)
         if (lastVrDay == todayDay && lastDeskDay == todayDay && lastHybridDay != todayDay)
         {
             _statBothPlatformsDays += 1f;
@@ -457,7 +487,6 @@ public class AchievementManager : UdonSharpBehaviour
             PlayerData.SetFloat("ach_stat_hybrid", _statBothPlatformsDays);
         }
 
-        // Weekend Regular (Saturday or Sunday UTC)
         if ((nowUtc.DayOfWeek == System.DayOfWeek.Saturday || nowUtc.DayOfWeek == System.DayOfWeek.Sunday) && lastWeekendDay != todayDay)
         {
             _statWeekendVisits += 1f;
@@ -465,7 +494,6 @@ public class AchievementManager : UdonSharpBehaviour
             PlayerData.SetFloat("ach_stat_weekend", _statWeekendVisits);
         }
 
-        // Switcheroo (VR <-> Desktop within 15 minutes)
         int prevPlatform = GetSavedInt("ach_prev_plat");
         int prevSeenSec = GetSavedInt("ach_prev_seen_sec");
         if (prevPlatform != 0 && prevPlatform != currentPlatform && (nowUnix - prevSeenSec) <= 900 && _statPlatformSwitch < 1f)
@@ -484,7 +512,7 @@ public class AchievementManager : UdonSharpBehaviour
         {
             case "jumps": return _statJumps;
             case "distance": return _statDistance;
-            case "climb": return _statClimb;
+            case "vertical_climb": return _statClimb;
             case "fall_distance": return _statFallDistance;
             case "sprint_time": return _statSprintTime;
             case "airborne": return _statAirborneTime;
@@ -497,8 +525,8 @@ public class AchievementManager : UdonSharpBehaviour
             case "still_time": return _statStillTime;
             case "head_nods": return _statHeadNods;
             case "interactions": return _statInteractions;
-            case "vr_join": return _statVrJoin;
-            case "desktop_join": return _statDesktopJoin;
+            case "vr_user": return _statVrJoin;
+            case "desktop_user": return _statDesktopJoin;
             case "streak_any": return _statStreakAny;
             case "streak_vr": return _statStreakVr;
             case "streak_desktop": return _statStreakDesktop;
@@ -544,7 +572,7 @@ public class AchievementManager : UdonSharpBehaviour
         {
             AchievementDefinition def = achievements[i];
             if (def == null) continue;
-            EvaluateSingleAchievement(i, GetStatValue(def.statId), showToasts);
+            EvaluateSingleAchievement(i, GetStatValue(def.achievementId), showToasts);
         }
     }
 
@@ -554,7 +582,7 @@ public class AchievementManager : UdonSharpBehaviour
         for (int i = 0; i < achievements.Length; i++)
         {
             AchievementDefinition def = achievements[i];
-            if (def != null && def.statId == statId)
+            if (def != null && def.achievementId == statId)
             {
                 EvaluateSingleAchievement(i, currentVal, true);
             }
@@ -564,20 +592,18 @@ public class AchievementManager : UdonSharpBehaviour
     private void EvaluateSingleAchievement(int achIndex, float currentVal, bool showToasts)
     {
         AchievementDefinition def = achievements[achIndex];
-        if (def == null || def.tierTargets == null || def.tierTargets.Length == 0) return;
+        if (def == null) return;
 
-        string tierKey = "ach_tier_" + def.id;
+        string tierKey = "ach_tier_" + def.achievementId;
         int unlockedTier = Utilities.IsValid(_localPlayer) ? GetSavedInt(tierKey) : 0;
-        int maxTiers = def.tierTargets.Length;
+        int maxTiers = def.GetTierCount();
+        int targetTier = Mathf.Clamp(def.EvaluateTier(currentVal), 0, maxTiers);
 
         bool changed = false;
-        while (unlockedTier < maxTiers && currentVal >= def.tierTargets[unlockedTier])
+        while (unlockedTier < targetTier)
         {
-            int reward = (def.tierPoints != null && unlockedTier < def.tierPoints.Length)
-                ? def.tierPoints[unlockedTier]
-                : 10;
-
             unlockedTier++;
+            int reward = def.GetPointsForTier(unlockedTier);
             _availablePoints += reward;
             changed = true;
 
@@ -591,25 +617,11 @@ public class AchievementManager : UdonSharpBehaviour
         {
             PlayerData.SetInt(tierKey, unlockedTier);
             PlayerData.SetInt("ach_points", _availablePoints);
-            ApplyAchievementWorldToggles(def, unlockedTier > 0);
-        }
-    }
-
-    private void ApplyAchievementWorldToggles(AchievementDefinition def, bool unlocked)
-    {
-        if (!unlocked) return;
-        if (def.activeObjects != null)
-        {
-            for (int i = 0; i < def.activeObjects.Length; i++)
+            def.ApplyDirectUnlocks(unlockedTier);
+            if (powerupShop != null && !string.IsNullOrEmpty(def.autoGrantPowerupId) &&
+                def.directUnlockAtTier > 0 && unlockedTier >= def.directUnlockAtTier)
             {
-                if (def.activeObjects[i] != null) def.activeObjects[i].SetActive(true);
-            }
-        }
-        if (def.inactiveObjects != null)
-        {
-            for (int i = 0; i < def.inactiveObjects.Length; i++)
-            {
-                if (def.inactiveObjects[i] != null) def.inactiveObjects[i].SetActive(false);
+                powerupShop.GrantFreePowerup(def.autoGrantPowerupId);
             }
         }
     }
@@ -681,8 +693,8 @@ public class AchievementManager : UdonSharpBehaviour
             AchievementDefinition def = achievements[i];
             if (def == null) continue;
 
-            int maxTiers = (def.tierTargets != null) ? def.tierTargets.Length : 1;
-            int unlockedTier = Utilities.IsValid(_localPlayer) ? GetSavedInt("ach_tier_" + def.id) : 0;
+            int maxTiers = def.GetTierCount();
+            int unlockedTier = Utilities.IsValid(_localPlayer) ? GetSavedInt("ach_tier_" + def.achievementId) : 0;
             if (unlockedTier > maxTiers) unlockedTier = maxTiers;
 
             totalTiersUnlocked += unlockedTier;
@@ -695,10 +707,11 @@ public class AchievementManager : UdonSharpBehaviour
             }
             if (isHiddenLocked) continue;
 
-            float currentVal = GetStatValue(def.statId);
-            int targetIdx = Mathf.Min(unlockedTier, maxTiers - 1);
-            float targetVal = (def.tierTargets != null && def.tierTargets.Length > 0) ? def.tierTargets[targetIdx] : 1f;
-            float prevTarget = (unlockedTier > 0 && def.tierTargets != null) ? def.tierTargets[unlockedTier - 1] : 0f;
+            float currentVal = GetStatValue(def.achievementId);
+            bool hasThresholds = def.tierThresholds != null && def.tierThresholds.Length > 0;
+            int targetIdx = hasThresholds ? Mathf.Min(unlockedTier, def.tierThresholds.Length - 1) : 0;
+            float targetVal = hasThresholds ? def.tierThresholds[targetIdx] : 1f;
+            float prevTarget = (hasThresholds && unlockedTier > 0) ? def.tierThresholds[unlockedTier - 1] : 0f;
 
             float fillRatio = (unlockedTier >= maxTiers)
                 ? 1f
@@ -709,16 +722,18 @@ public class AchievementManager : UdonSharpBehaviour
             if (_rowTierTexts[i] != null) _rowTierTexts[i].text = "Tier : " + unlockedTier + " / " + maxTiers;
             if (_rowProgressTexts[i] != null)
             {
-                string unitStr = string.IsNullOrEmpty(def.unitLabel) ? "" : (" " + def.unitLabel);
+                string unitStr = string.IsNullOrEmpty(def.progressUnitLabel) ? "" : (" " + def.progressUnitLabel);
                 _rowProgressTexts[i].text = Mathf.FloorToInt(currentVal) + " / " + Mathf.FloorToInt(targetVal) + unitStr;
             }
             if (_rowFillImages[i] != null) _rowFillImages[i].fillAmount = fillRatio;
-            if (_rowIconImages[i] != null && def.icon != null) _rowIconImages[i].sprite = def.icon;
+
+            Sprite iconSprite = def.icon;
+            if (_rowIconImages[i] != null && iconSprite != null) _rowIconImages[i].sprite = iconSprite;
         }
 
-        if (summaryText != null)
+        if (boardSummaryText != null)
         {
-            summaryText.text = "Tiers Unlocked: " + totalTiersUnlocked + " / " + totalTiersPossible;
+            boardSummaryText.text = "Tiers Unlocked: " + totalTiersUnlocked + " / " + totalTiersPossible;
         }
     }
 
@@ -739,7 +754,7 @@ public class AchievementManager : UdonSharpBehaviour
 
     private void TryShowNextToast()
     {
-        if (_toastCount <= 0 || toastPanel == null) return;
+        if (_toastCount <= 0) return;
 
         int achIndex = _toastAchIndices[_toastHead];
         int tier = _toastTiers[_toastHead];
@@ -750,18 +765,24 @@ public class AchievementManager : UdonSharpBehaviour
         AchievementDefinition def = achievements[achIndex];
         if (def == null) return;
 
-        if (toastTitleText != null) toastTitleText.text = def.title + " (Tier " + tier + ")";
+        if (toastTitleText != null) toastTitleText.text = def.title;
+        if (toastTierText != null) toastTierText.text = "Tier " + tier + " Unlocked (+" + points + " pts)";
         if (toastDescText != null) toastDescText.text = def.description;
         if (toastPointsText != null) toastPointsText.text = "+" + points + " pts";
-        if (toastIcon != null && def.icon != null) toastIcon.sprite = def.icon;
+        if (def.icon != null)
+        {
+            if (toastIcon != null) toastIcon.sprite = def.icon;
+            if (toastIconImage != null) toastIconImage.sprite = def.icon;
+        }
 
-        toastPanel.SetActive(true);
+        SetToastVisible(true);
         _toastShowing = true;
         _toastTimer = toastDuration;
 
-        if (toastAudioSource != null && unlockSound != null)
+        AudioClip clip = (def.unlockSound != null) ? def.unlockSound : unlockSound;
+        if (toastAudioSource != null && clip != null)
         {
-            toastAudioSource.PlayOneShot(unlockSound);
+            toastAudioSource.PlayOneShot(clip);
         }
     }
 }
