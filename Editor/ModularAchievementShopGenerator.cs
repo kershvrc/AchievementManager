@@ -107,8 +107,9 @@ public class ModularAchievementShopGenerator : EditorWindow
         toastObj.AddComponent<Image>().color = new Color(0.09f, 0.11f, 0.16f, 0.96f);
         CanvasGroup cg = toastObj.AddComponent<CanvasGroup>();
 
-        manager.toastPanel = toastRect;
-        manager.toastCanvasGroup = cg;
+		manager.toastPanel = toastObj;
+		manager.toastPanelRect = toastRect;
+		manager.toastCanvasGroup = cg;
 
         GameObject tIcon = new GameObject("ToastIcon");
         tIcon.transform.SetParent(toastObj.transform, false);
